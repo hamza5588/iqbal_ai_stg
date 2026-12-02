@@ -31,6 +31,11 @@ class FakeDbSession:
     def add(self, obj):
         self.added.append(obj)
 
+    def flush(self):
+        for obj in self.added:
+            if getattr(obj, "id", None) is None:
+                obj.id = len(self.added)
+
     def commit(self):
         if self.raise_on_commit:
             raise RuntimeError("commit boom")
@@ -228,13 +233,19 @@ class TestPersistRouterDecisionEvent:
     def test_no_telemetry_context_defaults_safely(self, monkeypatch):
         """With no context installed at all, get_llm_telemetry_context() returns a default
         LlmTelemetryContext() - persisting should still succeed with those defaults."""
+        from app.utils.llm_gateway import reset_llm_telemetry_context, set_llm_telemetry_context
+
+        token = set_llm_telemetry_context(None)
         fake_db = FakeDbSession()
         monkeypatch.setattr("app.utils.db.get_db", lambda: fake_db)
         monkeypatch.setenv("ROUTER_DECISION_TRACING_ENABLED", "true")
 
-        persist_router_decision_event(router_output=_FakeRouterOutput())
+        try:
+            persist_router_decision_event(router_output=_FakeRouterOutput())
 
-        ev = fake_db.added[0]
-        assert ev.user_id is None
-        assert ev.workflow == "unknown"
-        assert ev.traffic_source == "production"
+            ev = fake_db.added[0]
+            assert ev.user_id is None
+            assert ev.workflow == "unknown"
+            assert ev.traffic_source == "production"
+        finally:
+            reset_llm_telemetry_context(token)

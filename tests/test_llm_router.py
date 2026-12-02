@@ -95,7 +95,7 @@ class TestRouterOutputSchema:
         fields = set(RouterOutput.model_fields.keys())
         assert fields == {
             "intent", "requested_brevity", "meta_conversation_scope",
-            "meta_conversation_n", "reasoning",
+            "meta_conversation_n", "resolved_request", "reasoning",
         }
 
 
@@ -317,7 +317,9 @@ class TestStaticWiring:
     def test_chat_invoke_llm_with_retry_unpacks_and_uses_meta_conversation_active(self):
         src = inspect.getsource(_chat_invoke_llm_with_retry)
         assert "meta_conversation_active = prep.meta_conversation_active" in src
-        assert "or meta_conversation_active:" in src
+        # Plan §6: old single `if` may be split; every captured meta call must still force no tools.
+        assert "meta_conversation_active" in src
+        assert "or meta_conversation_active" in src
 
     def test_tool_router_uses_router_intent_with_defensive_default(self):
         src = inspect.getsource(rag_service._tool_router)
@@ -879,7 +881,7 @@ class TestBugConsumption:
         # meta_conversation_active is True (same mechanism as own_answer_followup_active).
         src = inspect.getsource(_chat_invoke_llm_with_retry)
         assert "meta_conversation_active = prep.meta_conversation_active" in src
-        assert "or meta_conversation_active:" in src
+        assert "or meta_conversation_active" in src
 
 
 # ---------------------------------------------------------------------------
@@ -1086,8 +1088,11 @@ class TestMetaConversationDeterminism:
             pass
 
         # Should not raise even though _NoBind has no .bind()/.bind_tools().
-        result = _bind_llm_for_intent(_NoBind(), None, "fallback_llm", force_low_temperature=True)
-        assert result == "fallback_llm"
+        # The fix plan forbids falling back to the caller's (full-catalog) LLM, so the
+        # unbindable model itself is returned and the turn runs tool-free.
+        llm = _NoBind()
+        result = _bind_llm_for_intent(llm, None, "fallback_llm", force_low_temperature=True)
+        assert result is llm
 
     def test_meta_conversation_observation_names_the_exact_failure_mode(self, monkeypatch):
         monkeypatch.setattr(

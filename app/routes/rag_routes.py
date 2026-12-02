@@ -3,6 +3,13 @@ from app.utils.auth import login_required
 from app.utils.routes import get_default_route_by_role
 from app.utils.rag_service import (
     LESSON_FINALIZED_REPLY,
+    begin_chat_request,
+    end_chat_request,
+    fail_chat_turn,
+    chat_summary_break,
+    get_chat_final_kind,
+    save_chat_summary_to_checkpoint,
+    _clear_gk_offer,
     ingest_pdf,
     chatbot,
     thread_has_document,
@@ -12,6 +19,7 @@ from app.utils.rag_service import (
     update_lesson_finalized_status,
     delete_thread,
     clear_thread_conversation_history,
+    reset_thread_conversation,
     warmup_rag_embeddings,
     MARKDOWN_EXPORTS_DIR,
     DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF,
@@ -21,14 +29,23 @@ from app.utils.rag_service import (
 )
 from app.utils.groq_rate_limit import GroqRateLimitError, GroqBusyError
 from app.utils.chat_lock import acquire_chat_lock, release_chat_lock
+from app.utils.chat_response_cleaning import (
+    clean_user_reply,
+    strip_internal_reasoning as _strip_internal_reasoning_from_response,
+    strip_lesson_finalization as _strip_lesson_finalization_from_response,
+    strip_tool_names as _strip_tool_names_from_response,
+)
 from app.utils.db import get_db
 from app.models.database_models import RAGThread, RAGPrompt, UserDocument, RAGChunk, RAGHeading
 from app.services.chat_service import ChatService
 from app.services.conversation_summary_service import ConversationSummaryService
 from app.tasks.ingest_tasks import ingest_pdf_task, extract_headings_task
 from langchain_core.messages import HumanMessage
+from app.utils.chat_messages import ERROR_TEXTS, ROUTE_EMPTY_FALLBACK, get_message_kind, message_text
+from app.utils.chat_reply_resolution import is_fixed_notice
 import logging
 import threading
+from typing import Optional
 import uuid
 from datetime import datetime, timedelta
 import os
@@ -141,120 +158,6 @@ from app.utils.pdf_preflight import (  # noqa: E402
 )
 
 
-def _strip_lesson_finalization_from_response(text):
-    """
-    Remove internal lesson-finalization lines from AI response so they are never
-    shown on the frontend or stored in chat history.
-    """
-    if not text or not isinstance(text, str):
-        return text
-    import re
-    # Remove lines like "Lesson Finalized", "lesson_finalized = true", "lesson_title = \"...\""
-    cleaned = re.sub(r'^\s*Lesson\s+Finalized\s*$', '', text, flags=re.IGNORECASE | re.MULTILINE)
-    cleaned = re.sub(r'^\s*lesson_finalized\s*=\s*(?:true|false)\s*$', '', cleaned, flags=re.MULTILINE)
-    cleaned = re.sub(r'^\s*lesson_title\s*=\s*["\'][^"\']*["\']\s*$', '', cleaned, flags=re.MULTILINE)
-    cleaned = re.sub(r'^\s*last_lesson_text\s*=\s*.*$', '', cleaned, flags=re.MULTILINE)
-    # Collapse multiple blank lines and trim
-    cleaned = re.sub(r'\n\s*\n\s*\n+', '\n\n', cleaned).strip()
-    return cleaned
-
-
-def _strip_tool_names_from_response(text):
-    """Remove tool names from AI response so they are never shown in chat."""
-    if not text or not isinstance(text, str):
-        return text
-    import re
-    # Tool names used by RAG (do not expose to user)
-    tool_names = [
-        r"rag_tool", r"get_page_tool", r"list_topics_whole_doc_tool",
-        r"count_pdf_words_tool", r"count_words_in_text_tool", r"calculator",
-        r"duckduckgo_search", r"stock_price",
-    ]
-    cleaned = text
-    for name in tool_names:
-        # Remove phrases like "I'll use rag_tool", "Calling get_page_tool", "using rag_tool"
-        cleaned = re.sub(rf"\b(?:using|use|call(?:ing)?|invok(?:e|ing)|via)\s+{name}\b", "", cleaned, flags=re.IGNORECASE)
-        cleaned = re.sub(rf"\b{name}\s*(?:to|for)\b", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\n\s*\n\s*\n+", "\n\n", cleaned)
-    return cleaned.strip()
-
-
-def _strip_internal_reasoning_from_response(text):
-    """
-    Remove leaked internal planning/rules blocks from model output.
-    This is a defensive filter for prompt-leak style responses.
-    """
-    if not text or not isinstance(text, str):
-        return text
-    import re
-
-    cleaned = text
-    t,h,i,n,k = map(chr, (116,104,105,110,107))
-    think = t+h+i+n+k
-    think_o = chr(60) + think + chr(62)
-    think_c = chr(60) + chr(47) + think + chr(62)
-    red = "redacted_thinking"
-    red_o = chr(60) + red + chr(62)
-    red_c = chr(60) + chr(47) + red + chr(62)
-    pattern = think_o + r"[\s\S]*?" + think_c + "|" + red_o + r"[\s\S]*?" + red_c
-    cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE).strip()
-
-    # Common leaked headings/sections that should never be shown to end users.
-    leak_markers = [
-        "Assistant's Rules Summary for This Conversation",
-        "Document Access Tools",
-        "Word Count Rules",
-        "Page-specific queries:",
-        "General queries:",
-        "I need to figure out how to handle their queries",
-        "Just the final answer based on the tool outputs provided.",
-    ]
-
-    # If a leak marker appears, drop everything from the marker onward.
-    marker_positions = [cleaned.find(marker) for marker in leak_markers if marker in cleaned]
-    if marker_positions:
-        cut_at = min(marker_positions)
-        cleaned = cleaned[:cut_at]
-
-    # Remove obvious preamble labels often produced in leaked meta output.
-    cleaned = re.sub(r"^\s*AI Assistant\s*\n", "", cleaned, flags=re.IGNORECASE)
-
-    # Remove known chain-of-thought style opener when it appears as standalone prose.
-    cleaned = re.sub(
-        r"^\s*Okay,\s*let'?s\s+see\.[\s\S]{0,280}?(?=\n\n|\n[A-Z][^\n]*:|$)",
-        "",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-
-    # Remove common meta/reasoning paragraphs if they leak.
-    meta_phrases = [
-        "the user uploaded a pdf called",
-        "i need to figure out how to handle",
-        "if they ask",
-        "for generating lessons",
-        "when finalizing",
-        "if the user's question isn't related to the pdf",
-        "do not mention internal tools or processes",
-        "based on the tool outputs",
-    ]
-    parts = [p.strip() for p in re.split(r"\n\s*\n", cleaned) if p.strip()]
-    if parts:
-        filtered_parts = [
-            p for p in parts
-            if not any(phrase in p.lower() for phrase in meta_phrases)
-        ]
-        if filtered_parts:
-            cleaned = "\n\n".join(filtered_parts)
-
-    cleaned = re.sub(r"\n\s*\n\s*\n+", "\n\n", cleaned).strip()
-
-    # Ensure we do not return an empty message after sanitization.
-    if not cleaned:
-        return "I can help with your uploaded PDF. Please ask your question again and I will answer directly from the document."
-    return cleaned
-
-
 def _get_openai_client():
     """
     Lazily create an OpenAI client for Whisper STT.
@@ -332,6 +235,20 @@ def _get_thread_id_for_conversation(user_id: int, conversation_id: int):
         .first()
     )
     return row.thread_id if row else None
+
+
+def _conversation_id_from_thread_id(thread_id: Optional[str]) -> Optional[int]:
+    if not thread_id:
+        return None
+    match = re.search(r"user_\d+_conv_(\d+)_", str(thread_id))
+    return int(match.group(1)) if match else None
+
+
+def _invalid_chat_link_response():
+    return jsonify({
+        "error": "This chat couldn't be matched. Please reopen it and try again.",
+        "code": "INVALID_CHAT_LINK",
+    }), 400
 
 
 @bp.route('/ingest', methods=['POST'])
@@ -1024,6 +941,20 @@ def chat_progress(thread_id):
     return jsonify(get_progress(thread_id))
 
 
+def _verified_turn_status(reply_kind: Optional[str], text: str) -> Optional[str]:
+    if reply_kind == "combined":
+        return "combined"
+    if reply_kind == "clarification":
+        return "clarification"
+    if reply_kind == "error":
+        return "error"
+    if reply_kind == "status":
+        stripped = (text or "").strip()
+        if stripped and stripped != LESSON_FINALIZED_REPLY and is_fixed_notice(stripped):
+            return "notice"
+    return None
+
+
 @bp.route('/chat', methods=['POST'])
 @login_required
 def chat():
@@ -1145,79 +1076,139 @@ def chat():
             user_id=user_id,
             has_document=_has_document_for_summary,
         ):
+            allowed, retry_after = _check_and_record_user_chat_rate(user_id)
+            if not allowed:
+                return jsonify({
+                    'error': f'Too many requests in a short time. Please wait {retry_after} seconds and try again.',
+                    'code': 'USER_RATE_LIMITED',
+                    'retry_after': retry_after,
+                }), 429
+
             from app.models.models import ConversationModel
+
             conversation_model = ConversationModel(user_id)
-            db_conversation_id = None
+            db = get_db()
+            verified_thread_id: Optional[str] = None
+            db_conversation_id: Optional[int] = None
+
+            if provided_thread_id:
+                if not _validate_thread_id(provided_thread_id, user_id):
+                    return _invalid_chat_link_response()
+                thread_row = db.query(RAGThread).filter_by(
+                    thread_id=provided_thread_id,
+                    user_id=user_id,
+                ).first()
+                if not thread_row:
+                    return _invalid_chat_link_response()
+                embedded = _conversation_id_from_thread_id(provided_thread_id)
+                if conversation_id is not None and embedded is not None and embedded != conversation_id:
+                    return _invalid_chat_link_response()
+                verified_thread_id = provided_thread_id
+
             if conversation_id:
                 conv = conversation_model.get_conversation_by_id(conversation_id)
-                if conv:
-                    db_conversation_id = conversation_id
-            if not db_conversation_id and provided_thread_id:
-                conv_match = re.search(r'user_\d+_conv_(\d+)', provided_thread_id)
-                if conv_match:
-                    candidate_id = int(conv_match.group(1))
-                    if conversation_model.get_conversation_by_id(candidate_id):
-                        db_conversation_id = candidate_id
-            if not db_conversation_id:
+                if not conv:
+                    return _invalid_chat_link_response()
+                db_conversation_id = conversation_id
+                if verified_thread_id:
+                    embedded = _conversation_id_from_thread_id(verified_thread_id)
+                    if embedded is not None and embedded != conversation_id:
+                        return _invalid_chat_link_response()
+                elif not verified_thread_id:
+                    verified_thread_id = _get_thread_id_for_conversation(user_id, conversation_id)
+
+            if db_conversation_id is None and verified_thread_id:
+                embedded = _conversation_id_from_thread_id(verified_thread_id)
+                if embedded is not None and conversation_model.get_conversation_by_id(embedded):
+                    db_conversation_id = embedded
+
+            if db_conversation_id is None:
                 db_conversation_id = conversation_model.create_conversation(
                     title=message[:50] if len(message) > 50 else message
                 )
 
-            # Keep summarize command in chat history, then persist summary response.
-            try:
-                conversation_model.save_message(
-                    conversation_id=db_conversation_id,
-                    message=message,
-                    role='user',
-                )
-            except Exception:
-                logger.warning(
-                    "Failed to save summarize intent message for conversation %s",
-                    db_conversation_id,
-                    exc_info=True,
-                )
+            chat_lock_handle = None
+            lock_wait_seconds = max(1, int(os.getenv("RAG_USER_CHAT_LOCK_WAIT_SECONDS", "5")))
+            if verified_thread_id:
+                chat_lock_handle = acquire_chat_lock(verified_thread_id, lock_wait_seconds)
+                if chat_lock_handle is None:
+                    return jsonify({
+                        'error': 'Your previous message is still being generated. Please wait for it to finish before sending another.',
+                        'code': 'CONCURRENT_REQUEST_TIMEOUT',
+                        'retry_after': lock_wait_seconds,
+                    }), 429
 
+            user_row_saved = False
+            bot_row_saved = False
+            summary_text = ""
             try:
-                summary_result = ConversationSummaryService.generate_and_persist_summary(
-                    conversation_id=db_conversation_id,
-                    user_id=user_id,
-                    force=True,
-                )
-                summary_text = summary_result.get("summary") or "No summary available yet."
-            except Exception as summary_err:
-                logger.error(
-                    "Summary generation failed for conversation %s: %s",
-                    db_conversation_id,
-                    summary_err,
-                    exc_info=True,
-                )
+                try:
+                    conversation_model.save_message(
+                        conversation_id=db_conversation_id,
+                        message=message,
+                        role='user',
+                    )
+                    user_row_saved = True
+                except Exception:
+                    logger.warning(
+                        "Failed to save summarize intent message for conversation %s",
+                        db_conversation_id,
+                        exc_info=True,
+                    )
+
+                try:
+                    summary_result = ConversationSummaryService.generate_and_persist_summary(
+                        conversation_id=db_conversation_id,
+                        user_id=user_id,
+                        force=True,
+                    )
+                    summary_text = summary_result.get("summary") or "No summary available yet."
+                except Exception as summary_err:
+                    logger.error(
+                        "Summary generation failed for conversation %s: %s",
+                        db_conversation_id,
+                        type(summary_err).__name__,
+                    )
+                    return jsonify({
+                        'error': 'Failed to generate summary.',
+                        'code': 'SUMMARY_FAILED',
+                    }), 500
+
+                try:
+                    conversation_model.save_message(
+                        conversation_id=db_conversation_id,
+                        message=summary_text,
+                        role='bot',
+                    )
+                    bot_row_saved = True
+                except Exception:
+                    logger.warning(
+                        "Failed to save summary response message for conversation %s",
+                        db_conversation_id,
+                        exc_info=True,
+                    )
+
+                if verified_thread_id:
+                    _clear_gk_offer(verified_thread_id)
+                    if user_row_saved and bot_row_saved:
+                        save_chat_summary_to_checkpoint(
+                            verified_thread_id,
+                            message,
+                            summary_text,
+                        )
+
+                resp_thread_id = verified_thread_id or provided_thread_id or None
                 return jsonify({
-                    'error': 'Failed to generate summary.',
-                    'code': 'SUMMARY_FAILED',
-                }), 500
-
-            try:
-                conversation_model.save_message(
-                    conversation_id=db_conversation_id,
-                    message=summary_text,
-                    role='bot',
-                )
-            except Exception:
-                logger.warning(
-                    "Failed to save summary response message for conversation %s",
-                    db_conversation_id,
-                    exc_info=True,
-                )
-
-            resp_thread_id = provided_thread_id or None
-            return jsonify({
-                'success': True,
-                'message': summary_text,
-                'thread_id': resp_thread_id,
-                'conversation_id': db_conversation_id,
-                'has_document': thread_has_document(resp_thread_id) if resp_thread_id else False,
-                'summary_generated': True,
-            })
+                    'success': True,
+                    'message': summary_text,
+                    'thread_id': resp_thread_id,
+                    'conversation_id': db_conversation_id,
+                    'has_document': thread_has_document(resp_thread_id) if resp_thread_id else False,
+                    'summary_generated': True,
+                })
+            finally:
+                if chat_lock_handle is not None:
+                    release_chat_lock(chat_lock_handle)
         # ── End summary intent early-exit ─────────────────────────────────────────
 
         if provided_thread_id:
@@ -1357,6 +1348,7 @@ def chat():
                 'retry_after': lock_wait_seconds,
             }), 429
 
+        request_token = None
         try:
             # Prepare config for LangGraph
             max_tool_rounds = max(
@@ -1395,8 +1387,17 @@ def chat():
             except Exception:
                 pass
             # #endregion
-            # Create HumanMessage
-            human_message = HumanMessage(content=message)
+            # Create HumanMessage. The server picks its ID (never the client), once per request:
+            # it is this turn's key for saved turn data, and the same message is reused if the
+            # database fails and the graph is run again.
+            human_message = HumanMessage(content=message, id=str(uuid.uuid4()))
+            request_token = begin_chat_request("id:" + human_message.id, thread_id)
+            # Always sent, so no earlier turn's flag can be read. (The summary check that can set
+            # it is added with the summary follow-up work.)
+            graph_input = {
+                "messages": [human_message],
+                "context_break": chat_summary_break(thread_id, conversation_id),
+            }
 
             # Release DB session before long-running invoke so other requests aren't blocked (avoids connection pool exhaustion and long lock waits)
             if 'db' in g:
@@ -1417,11 +1418,17 @@ def chat():
             except Exception:
                 pass
             # #endregion
+            turn_key = "id:" + human_message.id
             try:
                 state = chatbot.invoke(
-                    {"messages": [human_message]},
+                    graph_input,
                     config=config
                 )
+            except GroqBusyError as busy_exc:
+                fail_reply = fail_chat_turn(thread_id, turn_key, busy_exc)
+                if fail_reply is None:
+                    raise
+                state = {"messages": [fail_reply]}
             except Exception as invoke_err:
                 if not _is_transient_db_connection_error(invoke_err):
                     raise
@@ -1430,7 +1437,7 @@ def chat():
                     "thread_id=%s user_id=%s err=%s",
                     thread_id,
                     user_id,
-                    invoke_err,
+                    type(invoke_err).__name__,
                 )
                 try:
                     from app.utils.db import reset_db_engine
@@ -1438,7 +1445,7 @@ def chat():
                 except Exception:
                     logger.warning("Failed to reset DB engine before retry", exc_info=True)
                 state = chatbot.invoke(
-                    {"messages": [human_message]},
+                    graph_input,
                     config=config
                 )
             # #region agent log
@@ -1451,72 +1458,29 @@ def chat():
                 pass
             # #endregion
 
-            def _extract_and_sanitize_response(state_obj):
-                messages_local = state_obj.get("messages", []) if isinstance(state_obj, dict) else []
-                if not messages_local:
-                    content_local = ""
-                else:
-                    last_msg_local = messages_local[-1]
-                    if hasattr(last_msg_local, 'content'):
-                        content_local = last_msg_local.content
-                    elif isinstance(last_msg_local, dict):
-                        content_local = last_msg_local.get('content', str(last_msg_local))
-                    else:
-                        content_local = str(last_msg_local)
+            reply_kind = get_chat_final_kind(state, turn_key, thread_id)
+            raw_response = message_text((state.get("messages") or [])[-1]) if (state.get("messages") or []) else ""
+            if reply_kind == "combined":
+                response_content = raw_response
+            else:
+                response_content = clean_user_reply(raw_response)
 
-                content_local = _strip_lesson_finalization_from_response(content_local)
-                content_local = _strip_tool_names_from_response(content_local)
-                content_local = _strip_internal_reasoning_from_response(content_local)
-                return content_local
-
-            response_content = _extract_and_sanitize_response(state)
-
-            # If model returned an empty/stripped response, do one recovery turn that
-            # explicitly asks the agent to run needed tools and provide the final answer.
             if not isinstance(response_content, str) or not response_content.strip():
                 logger.warning(
-                    "RAG chat produced empty response after first invoke. Running one recovery invoke. "
+                    "RAG chat produced empty response after invoke (no route recovery). "
                     "thread_id=%s user_id=%s",
                     thread_id,
                     user_id,
                 )
-                recovery_prompt = (
-                    "Your previous response was empty. Re-run the needed tools for the user's last question "
-                    "and provide a final direct answer from the uploaded document. "
-                    "If document evidence is not found, say that clearly."
-                )
-                try:
-                    recovery_state = chatbot.invoke(
-                        {"messages": [HumanMessage(content=recovery_prompt)]},
-                        config=config
-                    )
-                except Exception as recovery_err:
-                    if not _is_transient_db_connection_error(recovery_err):
-                        raise
-                    logger.warning(
-                        "RAG recovery invoke hit transient DB connection error; resetting engine and retrying once. "
-                        "thread_id=%s user_id=%s err=%s",
-                        thread_id,
-                        user_id,
-                        recovery_err,
-                    )
-                    try:
-                        from app.utils.db import reset_db_engine
-                        reset_db_engine()
-                    except Exception:
-                        logger.warning("Failed to reset DB engine before recovery retry", exc_info=True)
-                    recovery_state = chatbot.invoke(
-                        {"messages": [HumanMessage(content=recovery_prompt)]},
-                        config=config
-                    )
-                response_content = _extract_and_sanitize_response(recovery_state)
+                response_content = ERROR_TEXTS["empty_reply"]
 
             # Last-resort fallback to avoid blank frontend messages.
             if not isinstance(response_content, str) or not response_content.strip():
-                response_content = (
-                    "I could not generate a complete response this time. "
-                    "Please ask again and I will answer directly from your document."
-                )
+                response_content = ROUTE_EMPTY_FALLBACK
+
+            turn_status = _verified_turn_status(reply_kind, response_content)
+            if turn_status is None and response_content.strip() in (ERROR_TEXTS["empty_reply"], ROUTE_EMPTY_FALLBACK):
+                turn_status = "error"
 
             # Save messages to database for chat history
             db_conversation_id = None
@@ -1580,7 +1544,7 @@ def chat():
             except Exception:
                 pass
             # #endregion
-            return jsonify({
+            payload = {
                 'success': True,
                 'message': response_content,
                 'thread_id': thread_id,
@@ -1589,8 +1553,13 @@ def chat():
                 # True only on the turn that finalized the lesson draft: the dashboard then
                 # saves it to My Lessons itself instead of waiting for a second Save click.
                 'lesson_finalized': response_content.strip() == LESSON_FINALIZED_REPLY,
-            })
+            }
+            if turn_status is not None:
+                payload['turn_status'] = turn_status
+            return jsonify(payload)
         finally:
+            if request_token is not None:
+                end_chat_request(request_token)
             release_chat_lock(chat_lock_handle)
 
     except GroqRateLimitError as rl_exc:
@@ -1620,7 +1589,7 @@ def chat():
         except Exception:
             pass
         # #endregion
-        logger.error("Error in RAG chat: %s", e, exc_info=True)
+        logger.error("Error in RAG chat: %s", type(e).__name__)
         # Do NOT leak raw provider error text to clients
         return jsonify({'error': 'Failed to process chat. Please try again.', 'code': 'INTERNAL_ERROR'}), 500
 
@@ -2537,17 +2506,25 @@ def reset_thread_conversation_route(thread_id):
         if not _validate_thread_id(thread_id, user_id):
             return jsonify({'error': 'Access denied. You can only reset your own threads.'}), 403
 
-        result = clear_thread_conversation_history(thread_id)
-        if not result.get('success'):
-            return jsonify({'error': result.get('message', 'Failed to reset conversation')}), 500
-
-        return jsonify({
-            'success': True,
-            'message': result.get('message', 'Conversation reset successfully'),
-            'thread_id': thread_id
-        })
+        lock_wait = float(os.getenv("RAG_CHAT_LOCK_WAIT_SECONDS", "30"))
+        chat_lock_handle = acquire_chat_lock(thread_id, lock_wait)
+        if chat_lock_handle is None:
+            return jsonify({'error': 'Chat is busy. Please try again in a moment.'}), 429
+        try:
+            if not _validate_thread_id(thread_id, user_id):
+                return jsonify({'error': 'Access denied. You can only reset your own threads.'}), 403
+            result = reset_thread_conversation(thread_id)
+            if not result.get('success'):
+                return jsonify({'error': 'Could not reset the chat. Please try again.'}), 500
+            return jsonify({
+                'success': True,
+                'message': result.get('message', 'Conversation reset successfully'),
+                'thread_id': thread_id
+            })
+        finally:
+            release_chat_lock(chat_lock_handle)
 
     except Exception as e:
-        logger.error(f"Error resetting thread conversation: {str(e)}", exc_info=True)
-        return jsonify({'error': f'Failed to reset conversation: {str(e)}'}), 500
+        logger.warning("Error resetting thread conversation: %s", type(e).__name__)
+        return jsonify({'error': 'Could not reset the chat. Please try again.'}), 500
 

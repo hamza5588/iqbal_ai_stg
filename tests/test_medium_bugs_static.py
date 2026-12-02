@@ -98,8 +98,8 @@ def test_rewrite_falls_back_to_raw_query_on_failure():
 
 def test_prefetch_uses_the_rewritten_query():
     assert (
-        '"query": _expand_query_for_prefetch(last_user_msg_text.strip(), pf_user_id),'
-        in RAG_SERVICE_SRC
+        "prefetch_query = _expand_query_for_prefetch(query_request, pf_user_id)" in RAG_SERVICE_SRC
+        and '"query": prefetch_query,' in RAG_SERVICE_SRC
     )
     assert "pf_user_id = _get_user_id_for_thread(thread_id_str)" in RAG_SERVICE_SRC
 

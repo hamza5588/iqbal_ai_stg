@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 from sqlalchemy.exc import IntegrityError
 
 from app.models.database_models import ChatHistory, Conversation, ConversationSummary, Lesson
+from app.utils.chat_messages import error_marker, is_error_message, is_error_text
 from app.utils.db import get_db
 from app.utils.llm_factory import get_chat_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -94,9 +95,25 @@ def _safe_int_env(key: str, default: int) -> int:
         return default
 
 
+def _summary_bot_text(text: str) -> str:
+    body = (text or "").strip()
+    if not body:
+        return ""
+    if is_error_text(body):
+        pseudo = AIMessage(content=body)
+        return error_marker(pseudo)
+    pseudo = AIMessage(content=body)
+    if is_error_message(pseudo):
+        return error_marker(pseudo)
+    return body
+
+
 def _normalize_message_text(msg: ChatHistory) -> str:
     role = "User" if msg.role == "user" else "Assistant"
-    return f"{role}: {msg.message or ''}".strip()
+    body = (msg.message or "").strip()
+    if msg.role == "bot":
+        body = _summary_bot_text(body)
+    return f"{role}: {body}".strip()
 
 
 def _invoke_summary_llm(text: str, user_id: int, max_output_tokens: Optional[int] = None) -> str:
@@ -152,18 +169,18 @@ class ConversationSummaryService:
         if normalized in CONVERSATION_SUMMARY_PHRASES:
             return True
         words = normalized.split()
-        if (
-            "what" in words
-            and "discuss" in words
-            and ("we" in words or "did" in words)
-        ):
+        if "what" in words and "discuss" in words and "we" in words:
             return True
         has_summary_verb = (
             "summary" in words or "summarize" in words or "summarise" in words
         )
         if has_summary_verb and any(
-            marker in words for marker in ("conversation", "chat", "discussion", "thread")
+            marker in words for marker in ("conversation", "chat", "our", "we")
         ):
+            return True
+        if has_summary_verb and any(marker in words for marker in ("discussion", "thread")):
+            if any(marker in words for marker in DOCUMENT_SUMMARY_MARKERS):
+                return False
             return True
         return False
 
@@ -199,6 +216,10 @@ class ConversationSummaryService:
         """
         normalized = ConversationSummaryService._normalize_intent_text(message)
         if not normalized:
+            return False
+
+        # With a PDF: document targets go to RAG, not chat-summary exit.
+        if has_document and ConversationSummaryService.is_document_summary_intent(normalized):
             return False
 
         # Always allow explicit conversation-summary phrasing.
@@ -372,12 +393,14 @@ class ConversationSummaryService:
 
     @staticmethod
     def _messages_to_text(messages: List[BaseMessage]) -> str:
+        from app.utils.chat_messages import filter_model_history
+
         lines: List[str] = []
-        for msg in messages:
+        for msg in filter_model_history(messages):
             if isinstance(msg, HumanMessage):
-                lines.append(f"User: {msg.content}")
+                lines.append(f"User: {(msg.content or '').strip()}")
             elif isinstance(msg, AIMessage):
-                lines.append(f"Assistant: {msg.content}")
+                lines.append(f"Assistant: {(msg.content or '').strip()}")
         return "\n".join(lines)
 
     @staticmethod
@@ -400,7 +423,11 @@ class ConversationSummaryService:
     def _fallback_summary_from_messages(messages: List[ChatHistory]) -> str:
         """Build a deterministic non-empty fallback summary when LLM output is blank."""
         user_messages = [m.message.strip() for m in messages if m.role == "user" and (m.message or "").strip()]
-        bot_messages = [m.message.strip() for m in messages if m.role == "bot" and (m.message or "").strip()]
+        bot_messages = [
+            _summary_bot_text(m.message)
+            for m in messages
+            if m.role == "bot" and (m.message or "").strip()
+        ]
         main_topic = user_messages[0] if user_messages else "Conversation context available in chat history."
         key_points = user_messages[-3:] if user_messages else ["No explicit user points captured."]
         latest_response = bot_messages[-1] if bot_messages else "No assistant response captured."

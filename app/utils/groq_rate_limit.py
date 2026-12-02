@@ -19,6 +19,14 @@ import re
 import time
 from typing import Any, Callable, Optional
 
+from app.utils.provider_errors import (
+    TOOL_ERROR_CODES,
+    classify_provider_error,
+    parser_text,
+    provider_code,
+    safe_error_text,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -145,10 +153,23 @@ def parse_groq_error(exc: Exception) -> GroqRateLimitInfo:
     3. x-ratelimit-reset-tokens header
     4. Sensible default based on error type
 
+    Structured errors are classified by status and code. Text rules only apply when the error
+    has no structured data, and never see the model output in `failed_generation`.
+    `raw_message` holds safe text, never provider text.
+
     Returns a GroqRateLimitInfo describing what happened and how to recover.
     """
-    raw_message = str(exc)
-    error_text = raw_message.lower()
+    info = classify_provider_error(exc)
+    raw_message = safe_error_text(exc)
+    if info.code in TOOL_ERROR_CODES:
+        return GroqRateLimitInfo(
+            kind="PROVIDER_ERROR",
+            retry_after=0,
+            is_retryable=False,
+            is_daily_limit=False,
+            raw_message=raw_message,
+        )
+    error_text = parser_text(exc).lower()
     headers = _extract_headers(exc)
 
     # ---- retry_after from headers (priority order) -------------------------
@@ -172,21 +193,26 @@ def parse_groq_error(exc: Exception) -> GroqRateLimitInfo:
         kw in error_text
         for kw in ("per day", "daily", "rpd", "requests per day", "rate_limit_exceeded_daily")
     )
-    is_daily_limit = daily_exhausted_by_header or daily_exhausted_by_text
+    is_daily_limit = (
+        daily_exhausted_by_header or daily_exhausted_by_text or info.code == "daily_limit"
+    )
 
     is_rate_limit = (
-        "429" in error_text
+        info.status == 429
+        or provider_code(exc) == "rate_limit_exceeded"
+        or "429" in error_text
         or "rate_limit" in error_text
         or "rate limit" in error_text
         or "tokens per minute" in error_text
         or "requests per minute" in error_text
         or "tpm" in error_text
         or "rpm" in error_text
-        or "rateLimitError" in raw_message  # groq SDK exception class name
+        or "rateLimitError" in parser_text(exc)  # groq SDK exception class name
     )
 
     is_transient = (
-        "500" in error_text
+        info.status in (408, 500, 502, 503, 504)
+        or "500" in error_text
         or "502" in error_text
         or "503" in error_text
         or "504" in error_text

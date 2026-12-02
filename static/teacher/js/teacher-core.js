@@ -6295,8 +6295,16 @@ Last Updated: ${new Date().toLocaleDateString()}`;
           // the template). Always sync on any active RAG thread turn - a length/shape heuristic here
           // previously skipped short but legitimate lesson edits (e.g. "I've added that equation"),
           // so Save could persist a stale prior turn instead of the teacher's most recent change.
+          const isNonDraftReply = data.turn_status && (
+            data.turn_status === 'error' ||
+            data.turn_status === 'clarification' ||
+            data.turn_status === 'combined' ||
+            data.turn_status === 'notice'
+          );
+          if (!isNonDraftReply) {
           if (window.currentRAGThreadId && aiResponse) {
             currentLessonMarkdown = aiResponse;
+          }
           }
           var formatted = (typeof TeacherChatFormatter !== 'undefined' && TeacherChatFormatter.formatChatResponse)
             ? TeacherChatFormatter.formatChatResponse(aiResponse) : escapeHtml(aiResponse);
@@ -7706,14 +7714,22 @@ Align everything with the lesson objectives and do not invent missing informatio
           // first, so a stale checkpoint can never be resumed by the next message.
           // Keeps the uploaded document (vectors/file) intact.
           const threadIdToReset = window.currentRAGThreadId;
+          let resetOk = !threadIdToReset;
           if (threadIdToReset) {
             try {
-              await fetch('/api/rag/thread/' + encodeURIComponent(threadIdToReset) + '/reset', {
+              const resetResponse = await fetch('/api/rag/thread/' + encodeURIComponent(threadIdToReset) + '/reset', {
                 method: 'POST',
                 credentials: 'include'
               });
+              resetOk = resetResponse.ok;
+              if (!resetOk) {
+                addAssistantMessage("Couldn't reset the chat. Please try again.");
+                return;
+              }
             } catch (e) {
               console.error('Failed to reset thread conversation on server', e);
+              addAssistantMessage("Couldn't reset the chat. Please try again.");
+              return;
             }
           }
 

@@ -50,7 +50,7 @@ def persist_router_decision_event(
     error_class: Optional[str] = None,
     error_message: Optional[str] = None,
     duration_ms: Optional[int] = None,
-) -> None:
+) -> Optional[int]:
     """
     Persist one RouterDecisionEvent row for the current turn.
 
@@ -64,7 +64,7 @@ def persist_router_decision_event(
     llm_gateway.persist_llm_usage_event, so a tracing failure can never break a chat turn.
     """
     if not _router_tracing_enabled():
-        return
+        return None
 
     ctx = get_llm_telemetry_context()
 
@@ -99,12 +99,61 @@ def persist_router_decision_event(
             duration_ms=max(0, int(duration_ms)) if duration_ms is not None else None,
         )
         db.add(ev)
+        db.flush()
+        event_id = ev.id
         db.commit()
+        return event_id
     except Exception as e:
-        logger.warning("Failed to persist router decision event: %s", e, exc_info=True)
+        logger.warning("Failed to persist router decision event: %s", type(e).__name__)
         try:
             from app.utils.db import get_db
 
             get_db().rollback()
         except Exception:
             pass
+    return None
+
+
+def update_router_decision_event(
+    event_id: int,
+    *,
+    thread_id: str,
+    outcome: str,
+    error_class: Optional[str] = None,
+    duration_ms: Optional[int] = None,
+) -> bool:
+    """Update one existing row by ID and thread. Never raises."""
+    if not _router_tracing_enabled():
+        return False
+    if not isinstance(event_id, int) or event_id <= 0:
+        return False
+    thread_key = (thread_id or "")[:255] if thread_id else ""
+    try:
+        from app.utils.db import get_db
+        from app.models.database_models import RouterDecisionEvent
+
+        db = get_db()
+        ev = (
+            db.query(RouterDecisionEvent)
+            .filter(RouterDecisionEvent.id == event_id, RouterDecisionEvent.thread_id == thread_key)
+            .first()
+        )
+        if ev is None:
+            logger.warning("Router decision event update skipped: no matching row")
+            return False
+        ev.outcome = (outcome or "success")[:16]
+        if error_class is not None:
+            ev.error_class = (error_class or "")[:255] if error_class else None
+        if duration_ms is not None:
+            ev.duration_ms = max(0, int(duration_ms))
+        db.commit()
+        return True
+    except Exception as e:
+        logger.warning("Failed to update router decision event: %s", type(e).__name__)
+        try:
+            from app.utils.db import get_db
+
+            get_db().rollback()
+        except Exception:
+            pass
+        return False

@@ -20,6 +20,8 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from pydantic import ConfigDict, Field
 from typing_extensions import override
 
+from app.utils.provider_errors import safe_error_text
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -251,7 +253,7 @@ def compute_cost_usd(
             op = float(row.output_usd_per_million or 0)
             return Decimal(str((it * ip + ot * op) / 1_000_000.0))
     except Exception as e:
-        logger.debug("LLM pricing DB lookup failed: %s", e)
+        logger.debug("LLM pricing DB lookup failed: %s", type(e).__name__)
 
     key = (provider.lower(), model)
     pair = _DEFAULT_MODEL_PRICING.get(key)
@@ -329,7 +331,7 @@ def persist_llm_usage_event(
         db.add(ev)
         db.commit()
     except Exception as e:
-        logger.warning("Failed to persist LLM usage event: %s", e, exc_info=True)
+        logger.warning("Failed to persist LLM usage event: %s", type(e).__name__)
         try:
             from app.utils.db import get_db
 
@@ -350,7 +352,7 @@ def persist_llm_usage_event(
 
             update_token_usage(int(ctx.user_id), int(total_tokens))
         except Exception as e:
-            logger.debug("Dual-write token usage skipped: %s", e)
+            logger.debug("Dual-write token usage skipped: %s", type(e).__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +414,7 @@ class TelemetryChatModel(BaseChatModel):
             output_tokens=None,
             total_tokens=None,
             error_class=type(exc).__name__,
-            error_message=str(exc),
+            error_message=safe_error_text(exc),
         )
 
     def _telemetry_record_tool_or_structured_output(
@@ -432,7 +434,7 @@ class TelemetryChatModel(BaseChatModel):
                 output_tokens=None,
                 total_tokens=None,
                 error_class=type(exc).__name__,
-                error_message=str(exc),
+                error_message=safe_error_text(exc),
             )
             return
         inp_t = out_t = tot_t = None
