@@ -234,6 +234,16 @@ _FIXED_TEXTS = {
         "roman": "# Is chat ke milay huay jawab",
         "ur": "# اس چیٹ کے ملے ہوئے جوابات",
     },
+    "COMBINE_SKIPPED": {
+        "en": "Not included, because I didn't actually answer these (I asked you something back, or didn't find the answer):",
+        "roman": "Yeh shamil nahi kiye, kyun ke in ka maine asal jawab nahi diya tha (maine ulta sawal poocha tha ya jawab nahi mila tha):",
+        "ur": "یہ شامل نہیں کیے، کیونکہ ان کا میں نے اصل جواب نہیں دیا تھا (میں نے الٹا سوال پوچھا تھا یا جواب نہیں ملا تھا):",
+    },
+    "COMBINE_ONLY_SKIPPED": {
+        "en": "None of my earlier replies in this chat was a real answer, so there is nothing to combine yet. These were questions back to you or replies that didn't find the answer:",
+        "roman": "Is chat mein mera koi pichla jawab asal jawab nahi tha, is liye jorne ko kuch nahi. Yeh ulte sawal thay ya in ka jawab nahi mila tha:",
+        "ur": "اس چیٹ میں میرا کوئی پچھلا جواب اصل جواب نہیں تھا، اس لیے جوڑنے کو کچھ نہیں۔ یہ الٹے سوال تھے یا ان کا جواب نہیں ملا تھا:",
+    },
     "COMBINE_INTRO": {
         "en": "These are my {n} earlier answers, in the order I gave them. This isn't the full PDF.",
         "roman": "Yeh mere {n} pehle ke jawab hain, usi tarteeb mein. Yeh poora PDF nahi hai.",

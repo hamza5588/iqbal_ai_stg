@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal, Optional, Sequence
+from typing import Collection, Literal, Optional, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
@@ -762,15 +762,35 @@ def _clarification_list(
     return notice
 
 
+def _skipped_notice(skipped: Sequence[SourceAnswer], language: str, key: str = "COMBINE_SKIPPED") -> str:
+    if not skipped:
+        return ""
+    lines = [fixed_text(key, language)]
+    lines.extend(f'- "{_escape_title_visible(a.request)}"' for a in skipped)
+    return "\n".join(lines)
+
+
 def combine_reply(
     request: CombineRequest,
     answers: Sequence[SourceAnswer],
     *,
     max_chars: int,
+    not_answers: Collection[int] = (),
 ) -> tuple[str, str]:
-    """Render a combined or clarification reply without whole-reply cleaners."""
+    """Render a combined or clarification reply without whole-reply cleaners.
+
+    ``not_answers`` are numbers of earlier replies judged not to be real answers (a question
+    back to the user, "not found", a bare offer). "All" / "last N" leave them out and name
+    their questions instead; answers the user picks by number or title are kept as asked.
+    """
     lang = request.language
     all_answers = tuple(answers or ())
+    skip = set(not_answers or ()) if request.mode in {"all", "last_n"} else set()
+    skipped_all = tuple(a for a in all_answers if a.number in skip)
+    if skip:
+        all_answers = tuple(a for a in all_answers if a.number not in skip)
+        if not all_answers and skipped_all:
+            return _skipped_notice(skipped_all, lang, "COMBINE_ONLY_SKIPPED"), "clarification"
     selection = select_combine_answers(request, all_answers)
 
     if selection.status == "empty":
@@ -798,11 +818,17 @@ def combine_reply(
 
     picked = selection.answers
     total_in_chat = len(all_answers)
+    # Only name skipped replies that fall inside the range the user asked for.
+    first_picked = picked[0].number if picked else 0
+    skipped_note = _skipped_notice(
+        [a for a in skipped_all if request.mode == "all" or a.number > first_picked], lang
+    )
     prefix: list[str] = [fixed_text("COMBINE_HEADING", lang)]
     fewer = _fewer_notice(request, total_in_chat)
     if fewer:
         prefix.append(fewer)
     prefix.append(_intro_text(request, picked, total_in_chat))
+    prefix.append(skipped_note)
 
     full = _assemble_body(prefix, picked, lang)
     if len(full) <= max_chars:
@@ -849,6 +875,7 @@ def combine_reply(
         if fewer:
             partial_prefix.append(fewer)
         partial_prefix.append(_intro_text(request, picked, total_in_chat))
+        partial_prefix.append(skipped_note)
         partial_body = _assemble_body(partial_prefix, fitted, lang)
         if len(partial_body) <= max_chars:
             return partial_body, "combined"
