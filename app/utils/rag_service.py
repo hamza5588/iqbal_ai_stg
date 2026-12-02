@@ -1026,10 +1026,12 @@ def _build_meta_conversation_prefetch_blob(router_output: "RouterOutput", search
 WHOLE_DOCUMENT_SUMMARY_QUERY = "summarize the full document covering main topics and key points"
 
 WHOLE_DOCUMENT_OVERVIEW_DIRECTIVE = (
-    "THIS TURN: the user is asking about the uploaded document as a whole. Answer it now with a "
-    "structured overview: what the document is about, its main topics or sections, and the key "
-    "points of each, citing pages. Use list_topics_whole_doc_tool and/or rag_tool if the evidence "
-    "above is not enough. Do not ask the user what they would like to see."
+    "THIS TURN (overrides any clarification rule above): the user is asking what the uploaded "
+    "document contains. That is a complete, answerable request, not an underspecified one. Answer "
+    "it now with a structured overview: what the document is about, its main topics or sections, "
+    "and the key points of each, citing pages. Use list_topics_whole_doc_tool and/or rag_tool if "
+    "the evidence is not enough. Do not ask the user what they would like to see, and do not offer "
+    "a menu of options instead of the overview."
 )
 
 
@@ -2486,6 +2488,26 @@ def _sanitize_pdf_text(text: str) -> str:
     return text
 
 
+_SCAN_TEXT_LAYER_KEY = "_scan_text_layer"
+
+
+def _restore_unread_scan_pages(docs: list) -> int:
+    """Pages cleared as searchable scans that OCR did not fill (page cap, OCR missing or failed)
+    get the scan's own text layer back. Live: a 520-page book with a 300-page OCR cap left 220
+    pages empty. The stashed text is always removed from metadata so it is never stored."""
+    restored = 0
+    for doc in docs:
+        meta = getattr(doc, "metadata", None)
+        if not isinstance(meta, dict) or _SCAN_TEXT_LAYER_KEY not in meta:
+            continue
+        layer = meta.pop(_SCAN_TEXT_LAYER_KEY) or ""
+        if not (doc.page_content or "").strip() and layer.strip():
+            doc.page_content = layer
+            meta["scan_text_layer"] = True
+            restored += 1
+    return restored
+
+
 def _strip_invisible_pdf_text(pdf_doc: Any, docs: list) -> Tuple[int, int]:
     """Remove invisible (render mode 3/7) text from loader docs, one doc per page.
 
@@ -2521,7 +2543,14 @@ def _strip_invisible_pdf_text(pdf_doc: Any, docs: list) -> Tuple[int, int]:
                 # A searchable scan: the invisible layer is the scan's own OCR
                 # over the page image. Stripping it word by word left garbage
                 # ("M M TIC L" for "MATHEMATICAL") that was long enough to skip
-                # OCR. Clear it so the page is read from its image.
+                # OCR. Clear it so the page is read from its image; keep the scan's own
+                # text layer (read whole, so it is clean) for pages OCR does not fill.
+                try:
+                    layer = page.get_text() or ''
+                except Exception:
+                    layer = ''
+                if isinstance(getattr(docs[page_index], 'metadata', None), dict):
+                    docs[page_index].metadata[_SCAN_TEXT_LAYER_KEY] = layer
                 docs[page_index].page_content = ''
                 scan_pages += 1
                 continue
@@ -2855,6 +2884,16 @@ def ingest_pdf(
                     "RAG ingest: OCR text used for %d of %d page(s) (thread %s)",
                     ocr_pages_filled, len(docs), thread_id_str,
                 )
+
+        restored_scan_pages = _restore_unread_scan_pages(docs)
+        if restored_scan_pages:
+            for doc in docs:
+                if doc.metadata.get("scan_text_layer") and doc.page_content:
+                    doc.page_content = _sanitize_pdf_text(doc.page_content)
+            logger.info(
+                "RAG ingest: %d searchable-scan page(s) not read by OCR use their own text layer (thread %s)",
+                restored_scan_pages, thread_id_str,
+            )
 
         valid_pages = [d for d in docs if d.page_content and d.page_content.strip()]
         if not valid_pages:
@@ -3678,6 +3717,60 @@ def _persist_headings_for_thread(thread_id: str, user_id: int, topics: List[dict
     return stored_count
 
 
+_HEADING_RECOVERY_INFLIGHT: set = set()
+_HEADING_RECOVERY_LOCK = Lock()
+
+
+def _claim_heading_recovery(thread_id: str) -> bool:
+    with _HEADING_RECOVERY_LOCK:
+        if thread_id in _HEADING_RECOVERY_INFLIGHT:
+            return False
+        _HEADING_RECOVERY_INFLIGHT.add(thread_id)
+        return True
+
+
+def _release_heading_recovery(thread_id: str) -> None:
+    with _HEADING_RECOVERY_LOCK:
+        _HEADING_RECOVERY_INFLIGHT.discard(thread_id)
+
+
+def _headings_background_probably_running(thread_row: Any) -> bool:
+    """Background extraction starts right after ingest; within the grace period it is still
+    working (a 100-page scan took about 2 minutes), so on-demand recovery would repeat it."""
+    ingested = getattr(thread_row, "last_ingested_at", None)
+    if not isinstance(ingested, datetime):
+        return False
+    grace = int(os.getenv("RAG_HEADINGS_BACKGROUND_GRACE_SECONDS", "900"))
+    return (datetime.utcnow() - ingested).total_seconds() < grace
+
+
+def _wait_for_background_headings(db: Any, thread_row: Any, thread_id: str, user_id: Any, max_wait: int):
+    """Poll the database (no LLM) until the background extraction marks headings ready."""
+    deadline = time.time() + max(0, max_wait)
+    while time.time() < deadline:
+        time.sleep(2.0)
+        try:
+            db.refresh(thread_row)
+        except Exception:
+            return None
+        if getattr(thread_row, "headings_ready", False):
+            rows = (
+                db.query(RAGHeading)
+                .filter(RAGHeading.thread_id == thread_id, RAGHeading.user_id == user_id)
+                .order_by(RAGHeading.page.asc(), RAGHeading.id.asc())
+                .all()
+            )
+            topics = [{"topic": h.heading, "page": h.page} for h in rows]
+            return {
+                "thread_id": thread_id,
+                "topics": topics,
+                "topics_count": len(topics),
+                "method": "db_heading_cache_after_wait",
+                "chunks_scanned": getattr(thread_row, "num_pages", None),
+            }
+    return None
+
+
 def extract_and_store_headings_for_thread(
     thread_id: str,
     user_id: Optional[int] = None,
@@ -3859,9 +3952,22 @@ def _get_thread_topics(thread_id: str) -> dict:
             # Optional on-demand recovery when background task is stuck.
             # Enabled by default so heading-related questions don't stay pending forever.
             enable_on_demand = os.getenv("RAG_HEADINGS_ON_DEMAND_RECOVERY", "true").lower() in ("true", "1", "yes")
+            recovery_wait = int(os.getenv("RAG_HEADINGS_RECOVERY_MAX_WAIT_SECONDS", "45"))
+            if enable_on_demand and _headings_background_probably_running(thread_row):
+                # Live: a question right after upload started a second full extraction while
+                # the background one was still running (about 100k tokens each). Wait for
+                # the background result instead of repeating it.
+                waited = _wait_for_background_headings(
+                    db, thread_row, thread_id, user_id,
+                    int(os.getenv("RAG_HEADINGS_BACKGROUND_WAIT_SECONDS", "15")),
+                )
+                if waited is not None:
+                    return waited
+                enable_on_demand = False
+            if enable_on_demand and not _claim_heading_recovery(thread_id):
+                enable_on_demand = False
             if enable_on_demand:
                 try:
-                    recovery_wait = int(os.getenv("RAG_HEADINGS_RECOVERY_MAX_WAIT_SECONDS", "45"))
                     recovery_result = extract_and_store_headings_for_thread(
                         thread_id=thread_id,
                         user_id=user_id,
@@ -3883,6 +3989,8 @@ def _get_thread_topics(thread_id: str) -> dict:
                         user_id,
                         recovery_err,
                     )
+                finally:
+                    _release_heading_recovery(thread_id)
 
             return {
                 "thread_id": thread_id,
@@ -3972,7 +4080,33 @@ def list_topics_whole_doc_tool(thread_id: str) -> dict:
     if _denied:
         return {'error': _denied}
     _set_chat_progress(thread_id, "📋 Reviewing the document outline...")
-    return _get_thread_topics(thread_id)
+    result = _get_thread_topics(thread_id)
+    if isinstance(result, dict) and not result.get("topics") and not result.get("error"):
+        result = _add_overview_evidence(result, thread_id)
+    return result
+
+
+def _add_overview_evidence(result: dict, thread_id: str) -> dict:
+    """No outline yet (still being built right after upload, or none found): give the model
+    passages from across the document so it can still write the overview.
+
+    Live: a question just after upload got only "Headings are still being processed", the
+    tool round had no other evidence, and the model asked the user what they wanted instead.
+    """
+    try:
+        evidence = rag_tool.invoke({"query": WHOLE_DOCUMENT_SUMMARY_QUERY, "thread_id": thread_id})
+    except Exception as ex:
+        logger.warning("Overview evidence for pending outline failed: %s", ex)
+        return result
+    if not isinstance(evidence, str) or not evidence.strip() or evidence.strip().startswith("Error:"):
+        return result
+    out = dict(result)
+    out["overview_evidence"] = evidence
+    out["note"] = (
+        "The outline is not available yet. Write the overview from overview_evidence (passages "
+        "from across the document); do not ask the user what they want."
+    )
+    return out
 
 
 _WORD_RE = re.compile(r"\b[\w']+\b", re.UNICODE)
@@ -5692,6 +5826,21 @@ class RouterOutput(BaseModel):
             "or language, rather than about one specific topic, page or fact in it."
         ),
     )
+    reply_language: Optional[Literal["english", "roman_urdu", "urdu", "other"]] = Field(
+        default=None,
+        description=(
+            "Language and script the CURRENT message is written in: english, roman_urdu (Urdu or "
+            "Hindustani written in Latin letters, e.g. 'page 9 par kya hai?'), urdu (Urdu script), "
+            "or other."
+        ),
+    )
+    requested_pages: List[int] = Field(
+        default_factory=list,
+        description=(
+            "Page numbers the CURRENT message explicitly asks about (e.g. 'what is on page 9', "
+            "'page 9 par kya hai' -> [9]; 'pages 3 to 5' -> [3, 4, 5]). Empty when no page is named."
+        ),
+    )
     resolved_request: Optional[str] = Field(
         default=None,
         description=(
@@ -5720,6 +5869,8 @@ Intents:
 - lesson_save: user wants to save/finalize/lock in the current lesson.
 
 Also set requested_brevity=true ONLY if the CURRENT message explicitly asks for a short/brief/one-line/concise answer.
+Also set reply_language to the language/script of the CURRENT message: english, roman_urdu (Urdu/Hindustani in Latin letters, even short ones like "page 9 par kya hai?"), urdu (Urdu script) or other.
+Also set requested_pages to the page numbers the CURRENT message explicitly names (at most 3), else [].
 Also set whole_document_request=true when the CURRENT message asks about the uploaded document AS A WHOLE (what it contains, what it is about, its topics, an overview or summary of it), in any wording, language or spelling, with typos or broken grammar. Such a message is document_qa, never clarification: the user wants an overview. Keep it false for a question about one specific topic, page, fact or section.
 
 Examples:
@@ -5738,6 +5889,7 @@ Examples:
 13. "combine answers 1 and 3" / "2-4" after a numbered list -> intent=meta_conversation, meta_conversation_scope=combine_selected_answers
 14. "what content in the pdf ?" / "is book mein kya hai" / "doc kis bare mein hai" -> intent=document_qa, whole_document_request=true
 15. "what does the pdf say about RAM" -> intent=document_qa, whole_document_request=false (one specific topic)
+16. "page 9 par kya hai?" -> intent=document_qa, reply_language=roman_urdu, requested_pages=[9]
 
 RECENT CONVERSATION (most recent last):
 ---
@@ -5942,6 +6094,9 @@ def _classify_turn_intent_traced(
             return _RouterClassification(
                 _router_fallback_from_regex(last_user_msg_text), True, "invalid_verdict_type"
             )
+        pages = [p for p in (verdict.requested_pages or []) if isinstance(p, int) and 0 <= p <= 100000]
+        if pages != list(verdict.requested_pages or []) or len(pages) > 3:
+            verdict = verdict.model_copy(update={"requested_pages": pages[:3]})
         if verdict.whole_document_request and not has_document:
             verdict = verdict.model_copy(update={"whole_document_request": False})
         elif verdict.whole_document_request and verdict.intent == "clarification":
@@ -6009,6 +6164,12 @@ RAG_DOCUMENT_GROUNDING_INSTRUCTIONS = (
     "- Completeness and citations: Cite each material claim using only its supporting evidence's provided citation. "
     "Claim completeness only when evidence establishes it. If required evidence is missing, ambiguous, conflicting, "
     "or inapplicable, state what cannot be established and limit the answer; never guess.\n"
+    "- Worked problems: when the user brings their own numbers, the answer is grounded if the evidence "
+    "gives the method, rule or formula, or a solved example of the same kind. Apply it to their numbers "
+    "step by step (use the calculator tool for arithmetic) and cite where the method appears. Say the "
+    "document cannot answer only when the method itself is missing, not because their exact numbers are "
+    "not printed. Scanned text can garble formulas; read them from the surrounding words and say which "
+    "reading you used.\n"
     "</document_grounding_policy>"
 )
 
@@ -6205,6 +6366,47 @@ def _chat_tool_outputs_in_current_turn(messages: List[BaseMessage]) -> bool:
     return any(isinstance(m, ToolMessage) for m in tail)
 
 
+_EVIDENCE_KEY_RE = re.compile(r"\[Evidence \d+ \| Page ([^|\]]+?) \| Chunk ([^|\]]+?) \|")
+
+SEARCH_STALLED_NOTE = (
+    "SEARCH STOPPED: your last searches in this turn returned only passages you had already "
+    "seen. Do not search again. Answer now from the evidence you have; if it does not contain "
+    "the answer, say so plainly."
+)
+
+
+def _chat_search_stalled(
+    messages: List[BaseMessage], stale_rounds: int = 2, min_new_share: float = 0.25
+) -> bool:
+    """True when the last ``stale_rounds`` document searches of this turn found little new.
+
+    A search counts as stale when under ``min_new_share`` of its passages were not seen earlier
+    in the turn. Live: on a 100-page orderly book the model re-worded the same search 16 times
+    (about 17k tokens each, 280k in one turn); on a physics scan 7 re-worded searches each
+    brought one or two new passages out of 24, so "nothing new at all" never triggered.
+    """
+    if not messages:
+        return False
+    last_human_idx, _ = _find_last_human_message_index_and_text(messages)
+    tail = messages[last_human_idx + 1 :] if last_human_idx >= 0 else messages
+    seen: set = set()
+    stale = 0
+    searches = 0
+    for m in tail:
+        if not isinstance(m, ToolMessage):
+            continue
+        content = m.content if isinstance(m.content, str) else ""
+        keys = {(p.strip(), c.strip()) for p, c in _EVIDENCE_KEY_RE.findall(content)}
+        if not keys and "[Evidence " not in content:
+            continue  # not a document search (calculator, lesson tools, ...)
+        searches += 1
+        new = keys - seen
+        is_stale = not keys or (searches > 1 and len(new) < min_new_share * len(keys))
+        stale = stale + 1 if is_stale else 0
+        seen |= keys
+    return searches > stale_rounds and stale >= stale_rounds
+
+
 def _chat_tool_rounds_in_current_turn(messages: List[BaseMessage]) -> int:
     if not messages:
         return 0
@@ -6368,6 +6570,33 @@ def _chat_init_llms_for_turn(
         user_llm_structured_output = user_llm.with_structured_output(LessonState)
         _mark_step("init_llm_fallback")
         return _ChatLlmBundle(user_llm, user_llm_with_tools, user_llm_structured_output, None)
+
+
+def _build_requested_pages_blob(pages: Sequence[int], thread_id: str, max_chars: int = 12000) -> str:
+    """Text of the pages the user named, read with get_page_tool (printed labels are mapped)."""
+    parts: List[str] = []
+    for page in list(pages)[:3]:
+        try:
+            out = get_page_tool.invoke({"page": int(page), "thread_id": thread_id})
+        except Exception as ex:
+            logger.warning("Requested-page prefetch failed for page %s: %s", page, ex)
+            continue
+        if not isinstance(out, dict):
+            continue
+        if out.get("error") or not out.get("content"):
+            parts.append(f"### Page {page}\n(No text was found for page {page}.)")
+            continue
+        resolved = out.get("page_resolved", page)
+        text = "\n".join(str(c) for c in out.get("content") or [])
+        parts.append(f"### Page {page} (PDF page {resolved}; cite as (Source: p. {resolved}))\n{text}")
+    if not parts:
+        return ""
+    body = "\n\n".join(parts)
+    if len(body) > max_chars:
+        body = body[:max_chars] + "\n[...]"
+    return (
+        "## Requested page(s) - the user asked about these pages; answer from this text\n\n" + body
+    )
 
 
 def _chat_build_system_message(
@@ -6557,6 +6786,11 @@ def _chat_build_system_message(
                     prefetch_blob = _build_specialist_handoff_observation(
                         router_output, thread_id_str=thread_id_str, raw_messages=raw_messages
                     )
+                elif getattr(router_output, "requested_pages", None):
+                    # Live: "page 9 par kya hai?" was searched by its words, and the model quoted a
+                    # passage whose printed page number was 9 instead of PDF page 9.
+                    prefetch_branch = "page_lookup"
+                    prefetch_blob = _build_requested_pages_blob(router_output.requested_pages, thread_id_str)
                 else:
                     prefetch_branch = "generic_rag_prefetch"
                     pf_user_id = _get_user_id_for_thread(thread_id_str)
@@ -6574,6 +6808,19 @@ def _chat_build_system_message(
                         }
                     )
                     if (
+                        isinstance(out_pf, str)
+                        and out_pf.strip()
+                        and not out_pf.strip().startswith("Error:")
+                        and getattr(router_output, "whole_document_request", False)
+                    ):
+                        # Live: with the directive only at the end of a long admin prompt the
+                        # model still asked "what would you like to see?". Put the instruction
+                        # right next to the evidence it is to be written from.
+                        prefetch_blob = (
+                            "## Document overview evidence (the user asked what the whole document "
+                            "contains)\n\n" + out_pf + "\n\n" + WHOLE_DOCUMENT_OVERVIEW_DIRECTIVE
+                        )
+                    elif (
                         isinstance(out_pf, str)
                         and out_pf.strip()
                         and not out_pf.strip().startswith("Error:")
@@ -6632,6 +6879,11 @@ def _chat_build_system_message(
     tool_outputs_present = _chat_tool_outputs_in_current_turn(raw_messages)
     tool_rounds_current_turn = _chat_tool_rounds_in_current_turn(raw_messages)
     tool_round_limit_reached = tool_rounds_current_turn >= max_tool_rounds_per_turn
+    if not tool_round_limit_reached and _chat_search_stalled(raw_messages):
+        tool_round_limit_reached = True
+        system_message = SystemMessage(content=system_message.content + "\n\n" + SEARCH_STALLED_NOTE)
+        logger.info("chat: document search stalled after %d tool round(s); answering from evidence",
+                    tool_rounds_current_turn)
     if tool_outputs_present and raw_messages:
         # Keep the most recent raw window so tool call + tool output pairs remain visible.
         conversation_messages = raw_messages[-12:]
@@ -6674,7 +6926,8 @@ def _chat_build_system_message(
         system_message = SystemMessage(
             content=system_message.content + "\n\n" + WHOLE_DOCUMENT_OVERVIEW_DIRECTIVE
         )
-    if _looks_roman_urdu(last_user_msg_text):
+    _router_lang = getattr(router_output, "reply_language", None)
+    if _router_lang == "roman_urdu" or (_router_lang is None and _looks_roman_urdu(last_user_msg_text)):
         # The admin prompt only says "answer in the teacher's language"; live, the model
         # answered a Roman Urdu question in Hindi (Devanagari). Pin the script explicitly.
         system_message = SystemMessage(
@@ -6762,9 +7015,15 @@ def _evidence_page_map(messages: Any) -> Dict[str, str]:
     return pages
 
 
+_BRACKET_SOURCE_RE = re.compile(r"[ 	]*【\s*Source:\s*([^】]+?)\s*】", re.IGNORECASE)
+
+
 def rewrite_evidence_citations(text: str, pages: Dict[str, str]) -> str:
     """Turn internal labels such as "【Evidence 7】" into "(Source: p. 3)". A label whose page is
-    unknown is dropped, and so is one that repeats the page citation written right before it."""
+    unknown is dropped, and so is one that repeats the page citation written right before it.
+    "【Source: p. 9】" (the model's own bracket style) becomes "(Source: p. 9)"."""
+    if text and "【" in text:
+        text = _BRACKET_SOURCE_RE.sub(lambda m: " (Source: " + m.group(1).strip() + ")", text)
     if not text or "vidence" not in text:
         return text
 
@@ -6794,7 +7053,7 @@ def _rewrite_evidence_citations_in_response(response: Any, messages: Any) -> Any
     if not isinstance(response, AIMessage) or getattr(response, "tool_calls", None):
         return response
     content = response.content
-    if not isinstance(content, str) or "vidence" not in content:
+    if not isinstance(content, str) or ("vidence" not in content and "【" not in content):
         return response
     new = rewrite_evidence_citations(content, _evidence_page_map(messages))
     if new == content:

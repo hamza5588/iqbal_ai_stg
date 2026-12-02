@@ -19,6 +19,7 @@ from app.utils.chat_messages import (
     message_text,
 )
 from app.utils.chat_reply_resolution import (
+    classify_reply,
     detect_language,
     fixed_text,
     is_fixed_notice,
@@ -326,6 +327,7 @@ def _iter_turns(messages: Sequence[BaseMessage]) -> list[_TurnCandidate]:
     turns: list[_TurnCandidate] = []
     index = 0
     length = len(messages)
+    previous_request = ""
     while index < length:
         message = messages[index]
         if not isinstance(message, HumanMessage):
@@ -335,6 +337,11 @@ def _iter_turns(messages: Sequence[BaseMessage]) -> list[_TurnCandidate]:
             index += 1
             continue
         request = message_text(message).strip()
+        if previous_request and classify_reply(request).kind in {"strong_yes", "weak_yes"}:
+            # A bare "yes" to an offer answers the question asked before it: title the answer
+            # with that question, not "Answer 4" with no title (live, a general-knowledge reply).
+            request = previous_request
+        previous_request = request
         start = index
         index += 1
         while index < length and isinstance(messages[index], HumanMessage):

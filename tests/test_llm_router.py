@@ -95,7 +95,8 @@ class TestRouterOutputSchema:
         fields = set(RouterOutput.model_fields.keys())
         assert fields == {
             "intent", "requested_brevity", "meta_conversation_scope",
-            "meta_conversation_n", "whole_document_request", "resolved_request", "reasoning",
+            "meta_conversation_n", "whole_document_request", "reply_language", "requested_pages",
+            "resolved_request", "reasoning",
         }
 
 
