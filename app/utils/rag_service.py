@@ -6614,7 +6614,9 @@ def _document_front_matter_block(thread_id: str, max_pages: int = 12, max_chars:
         logger.debug("Front matter for overview unavailable: %s", ex)
         return ""
     if not parts:
+        logger.info("overview: no opening-page text found for thread %s", thread_id)
         return ""
+    logger.info("overview: opening pages added (%d chars) for thread %s", used, thread_id)
     return "### Opening pages (title, author, contents)\n" + "\n".join(parts) + "\n\n"
 
 
