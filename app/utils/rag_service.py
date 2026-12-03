@@ -6898,8 +6898,12 @@ def _chat_build_system_message(
                         # right next to the evidence it is to be written from.
                         prefetch_blob = (
                             "## Document overview evidence (the user asked what the whole document "
-                            "contains)\n\n" + _document_front_matter_block(thread_id_str)
-                            + _document_outline_block(thread_id_str) + out_pf
+                            "contains)\n\n" + _document_outline_block(thread_id_str) + out_pf
+                            # Last, next to the instruction: live, passages from a part called
+                            # "Practical Astronomy" outweighed the title page placed before them.
+                            + "\n\n" + _document_front_matter_block(thread_id_str)
+                            + "The title and author are on the opening pages above; a part or "
+                            "chapter heading inside the passages is not the document's title."
                             + "\n\n" + WHOLE_DOCUMENT_OVERVIEW_DIRECTIVE
                         )
                     elif (
