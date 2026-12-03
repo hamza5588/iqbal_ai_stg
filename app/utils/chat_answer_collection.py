@@ -838,8 +838,16 @@ def combine_reply(
     total_in_chat = len(all_answers)
     # Only name skipped replies that fall inside the range the user asked for.
     first_picked = picked[0].number if picked else 0
+    # A question that was answered later (an offer, then "yes" and the real answer) is shown as an
+    # answer, so it is not also listed as left out.
+    answered = {_normalize_request(a.request) for a in picked}
     skipped_note = _skipped_notice(
-        [a for a in skipped_all if request.mode == "all" or a.number > first_picked], lang
+        [
+            a for a in skipped_all
+            if (request.mode == "all" or a.number > first_picked)
+            and _normalize_request(a.request) not in answered
+        ],
+        lang,
     )
     prefix: list[str] = [fixed_text("COMBINE_HEADING", lang)]
     fewer = _fewer_notice(request, total_in_chat)

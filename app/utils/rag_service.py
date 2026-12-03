@@ -1028,7 +1028,9 @@ WHOLE_DOCUMENT_SUMMARY_QUERY = "summarize the full document covering main topics
 WHOLE_DOCUMENT_OVERVIEW_DIRECTIVE = (
     "THIS TURN (overrides any clarification rule above): the user is asking what the uploaded "
     "document contains. That is a complete, answerable request, not an underspecified one. Answer "
-    "it now with a structured overview: what the document is about, its main topics or sections, "
+    "it now with a structured overview. Start with the document's real title and author exactly "
+    "as the opening pages give them (never invent or guess a title), then what it is about, its "
+    "main topics or sections, "
     "and the key points of each, citing pages. Use list_topics_whole_doc_tool and/or rag_tool if "
     "the evidence is not enough. Do not ask the user what they would like to see, and do not offer "
     "a menu of options instead of the overview."
