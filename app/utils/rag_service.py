@@ -6576,6 +6576,46 @@ def _chat_init_llms_for_turn(
         return _ChatLlmBundle(user_llm, user_llm_with_tools, user_llm_structured_output, None)
 
 
+def _document_front_matter_block(thread_id: str, max_pages: int = 12, max_chars: int = 1800) -> str:
+    """Text of the first pages that carry text (title page, author, contents) for an overview.
+    Live: a 612-page scan of Newcomb's "Popular Astronomy" was summarised as "Practical Astronomy"
+    because no retrieved passage was the title page."""
+    try:
+        from app.utils.rag_vectorstore import query_chunks_by_page_range
+
+        user_id = _get_user_id_for_thread(thread_id)
+        if user_id is None:
+            return ""
+        rows_all = query_chunks_by_page_range(
+            thread_id=thread_id, user_id=user_id, start_page=1, end_page=max_pages
+        ) or []
+        by_page: Dict[int, List[str]] = {}
+        for r in rows_all:
+            try:
+                by_page.setdefault(int(r.get("page")), []).append(str(r.get("text", "")))
+            except (TypeError, ValueError):
+                continue
+        parts: List[str] = []
+        used = 0
+        for page in sorted(by_page):
+            text = " ".join(" ".join(t.split()) for t in by_page[page]).strip()
+            if len(text) < 80:
+                continue
+            take = text[: max(0, max_chars - used)]
+            if not take:
+                break
+            parts.append(f"[p. {page}] {take}")
+            used += len(take)
+            if used >= max_chars:
+                break
+    except Exception as ex:
+        logger.debug("Front matter for overview unavailable: %s", ex)
+        return ""
+    if not parts:
+        return ""
+    return "### Opening pages (title, author, contents)\n" + "\n".join(parts) + "\n\n"
+
+
 def _document_outline_block(thread_id: str, max_topics: int = 60) -> str:
     """Stored outline (headings / table of contents) for an overview, if already built. A DB read
     only, no LLM call. Live: a 568-page Darwin scan got an overview from random passages that
@@ -6854,7 +6894,8 @@ def _chat_build_system_message(
                         # right next to the evidence it is to be written from.
                         prefetch_blob = (
                             "## Document overview evidence (the user asked what the whole document "
-                            "contains)\n\n" + _document_outline_block(thread_id_str) + out_pf
+                            "contains)\n\n" + _document_front_matter_block(thread_id_str)
+                            + _document_outline_block(thread_id_str) + out_pf
                             + "\n\n" + WHOLE_DOCUMENT_OVERVIEW_DIRECTIVE
                         )
                     elif (
@@ -8717,8 +8758,9 @@ def _classify_final_kind(message: AIMessage, *, router_intent: str = "") -> str:
         return "clarification"
     if router_intent in ("lesson_generation", "lesson_modification"):
         return "lesson"
-    if router_intent in ("meta_conversation", "own_answer_followup"):
+    if router_intent == "meta_conversation":
         return "recap"
+    # own_answer_followup ("explain that more simply") is a real answer a teacher wants combined.
     return "answer"
 
 
@@ -8862,6 +8904,10 @@ def _finish_turn_step(
             if not _get_message_kind(last):
                 last = _set_message_kind(last, _classify_final_kind(last, router_intent=router_intent))
                 messages[-1] = last
+                # Was only written back when the reply also lacked an id; provider replies have
+                # one, so the kind tag was dropped and combine took a "what did I ask first?"
+                # reply for a real answer.
+                result["messages"] = messages
             if not getattr(last, "id", None):
                 last = last.model_copy(update={"id": str(uuid.uuid4())})
                 messages[-1] = last
