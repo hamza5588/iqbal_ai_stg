@@ -1161,6 +1161,7 @@ def chat():
                         conversation_id=db_conversation_id,
                         user_id=user_id,
                         force=True,
+                        request_text=message,
                     )
                     summary_text = summary_result.get("summary") or "No summary available yet."
                 except Exception as summary_err:
