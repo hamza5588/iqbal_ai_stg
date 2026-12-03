@@ -24,6 +24,7 @@ workers" case goes unprotected in that degraded mode, same as before this fix ex
 import logging
 import os
 import threading
+import time
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -101,6 +102,38 @@ class _FallbackLockHandle:
             pass
 
 
+# The Redis lock is held on a short lease that a background thread renews while the turn runs.
+# Live: a deploy restarted the app mid-turn; the old 600 s TTL then kept the thread "busy"
+# (429 on every message) for up to ten minutes. With a lease, a dead worker's lock lapses
+# within _LOCK_LEASE_SECONDS, while a long live turn keeps it (up to _LOCK_AUTO_EXPIRE_SECONDS).
+_LOCK_LEASE_SECONDS = max(10, int(os.getenv("RAG_CHAT_LOCK_LEASE_SECONDS", "45")))
+
+
+class _RenewedRedisLock:
+    def __init__(self, lock: Any, lease: int, max_hold: int):
+        self._lock = lock
+        self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._renew, args=(lease, max_hold), name="chat-lock-renew", daemon=True
+        )
+        self._thread.start()
+
+    def _renew(self, lease: int, max_hold: int) -> None:
+        started = time.monotonic()
+        while not self._stop.wait(lease / 3.0):
+            if time.monotonic() - started >= max_hold:
+                return  # a hung turn may not hold the chat forever
+            try:
+                self._lock.extend(lease, replace_ttl=True)
+            except Exception as exc:  # lock lost or Redis hiccup: stop renewing
+                logger.debug("Chat lock: renew stopped: %s", exc)
+                return
+
+    def release(self) -> None:
+        self._stop.set()
+        self._lock.release()
+
+
 def acquire_chat_lock(key: str, timeout_seconds: float) -> Optional[Any]:
     """
     Blocks up to timeout_seconds trying to acquire the lock for `key` (typically thread_id).
@@ -110,14 +143,15 @@ def acquire_chat_lock(key: str, timeout_seconds: float) -> Optional[Any]:
     """
     client = _get_redis_client()
     if client is not None:
+        lease = min(_LOCK_LEASE_SECONDS, _LOCK_AUTO_EXPIRE_SECONDS)
         lock = client.lock(
             f"chat_lock:{key}",
-            timeout=_LOCK_AUTO_EXPIRE_SECONDS,
+            timeout=lease,
             blocking_timeout=timeout_seconds,
         )
         try:
             if lock.acquire(blocking=True):
-                return lock
+                return _RenewedRedisLock(lock, lease, _LOCK_AUTO_EXPIRE_SECONDS)
             return None
         except LockError:
             # Redis reachable at connect time but failed mid-operation - degrade to the
