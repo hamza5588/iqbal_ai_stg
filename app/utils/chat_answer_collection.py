@@ -158,6 +158,8 @@ class _TurnCandidate:
     wrote_lesson: bool
     index: int
     ai_message: Optional[AIMessage] = None
+    # The request was a bare "yes"; it carries the offered question as its title.
+    inherited: bool = False
 
 
 def _normalize_request(text: str) -> str:
@@ -337,10 +339,12 @@ def _iter_turns(messages: Sequence[BaseMessage]) -> list[_TurnCandidate]:
             index += 1
             continue
         request = message_text(message).strip()
+        inherited = False
         if previous_request and classify_reply(request).kind in {"strong_yes", "weak_yes"}:
             # A bare "yes" to an offer answers the question asked before it: title the answer
             # with that question, not "Answer 4" with no title (live, a general-knowledge reply).
             request = previous_request
+            inherited = True
         previous_request = request
         start = index
         index += 1
@@ -371,6 +375,7 @@ def _iter_turns(messages: Sequence[BaseMessage]) -> list[_TurnCandidate]:
                 wrote_lesson=wrote,
                 index=start,
                 ai_message=ai,
+                inherited=inherited,
             )
         )
     return turns
@@ -410,6 +415,7 @@ def collect_source_answers(messages_before_current) -> tuple[SourceAnswer, ...]:
                 kind="answer",
                 wrote_lesson=False,
                 index=turn.index,
+                inherited=turn.inherited,
             )
         )
         prior_sources += 1
@@ -423,8 +429,13 @@ def collect_source_answers(messages_before_current) -> tuple[SourceAnswer, ...]:
     numbered: list[SourceAnswer] = []
     for num, item in enumerate(deduped, start=1):
         key = _normalize_request(item.request)
-        version_counter[key] = version_counter.get(key, 0) + 1
-        version = version_counter[key]
+        if item.inherited:
+            # Its title is the offered question, whose own reply (the offer) is not an answer:
+            # live, "(version 2)" appeared after that offer was left out of the combine.
+            version = 1
+        else:
+            version_counter[key] = version_counter.get(key, 0) + 1
+            version = version_counter[key]
         numbered.append(
             SourceAnswer(
                 number=num,

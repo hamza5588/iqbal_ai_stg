@@ -83,7 +83,7 @@ def create_default_admin():
             )
             
             logger.info(f"Default admin account created successfully (ID: {admin_id})")
-            logger.info(f"Admin login credentials - Username: {username}, Email: {email}, Password: {password}")
+            logger.info(f"Admin login account - Username: {username}, Email: {email} (password is never logged)")
             return admin_id
             
         except (ValueError, Exception) as e:
@@ -107,7 +107,7 @@ def create_default_admin():
                         logger.info(f"Updated existing user to admin (ID: {user_id})")
                     else:
                         logger.info(f"User already exists as admin (ID: {user_id})")
-                    logger.info(f"Admin login credentials - Username: {username}, Email: {email}, Password: {password}")
+                    logger.info(f"Admin login account - Username: {username}, Email: {email} (password is never logged)")
                     return user_id
                 
                 # Insert new admin user (constraint should be updated by now)
@@ -126,7 +126,7 @@ def create_default_admin():
                     admin_id = row[0]
                     db.commit()
                     logger.info(f"Admin account created via direct SQL (ID: {admin_id})")
-                    logger.info(f"Admin login credentials - Username: {username}, Email: {email}, Password: {password}")
+                    logger.info(f"Admin login account - Username: {username}, Email: {email} (password is never logged)")
                     return admin_id
                 else:
                     raise Exception("Failed to create admin user - no ID returned")

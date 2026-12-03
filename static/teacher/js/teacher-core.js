@@ -738,6 +738,27 @@
       // ================================
 
       // Load chat history metadata from backend (mirrors chat.html loadChatHistory)
+      // After a page reload the open chat kept its thread (the server still remembered the
+      // conversation) but showed no messages. Reopen the last conversation once, only when the
+      // chat panel is on screen and still empty, so normal dashboard navigation is unchanged.
+      function restoreLastChatAfterReload() {
+        if (window._lastChatRestoreTried) return;
+        window._lastChatRestoreTried = true;
+        try {
+          const box = document.getElementById('chatMessages');
+          const input = document.getElementById('messageInput');
+          if (!box || !input || !input.offsetParent) return;
+          if (box.querySelector('.chat-message')) return;
+          const last = localStorage.getItem(getLastConversationKey())
+            || localStorage.getItem('teacher_currentRAGConversationId');
+          if (!last) return;
+          const found = chatHistory.find(c => String(c.id) === String(last));
+          if (found) loadChat(found.id);
+        } catch (e) {
+          console.error('Failed to restore the last chat after reload', e);
+        }
+      }
+
       async function loadChatHistoryFromBackend() {
         try {
           const response = await fetch('/get_conversations', {
@@ -748,6 +769,7 @@
             const data = await response.json();
             chatHistory = data.conversations || [];
             renderChatSidebar();
+            restoreLastChatAfterReload();
           } else {
             console.error('Failed to load chat history from backend');
             chatHistory = [];
