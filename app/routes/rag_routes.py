@@ -2490,6 +2490,22 @@ def delete_thread_route(thread_id):
         return jsonify({'error': f'Failed to delete thread: {str(e)}'}), 500
 
 
+def _save_chat_reset_marker(user_id: int, thread_id: str) -> None:
+    """Mark the reset in chat history (kept on reset) so chat summaries start after it and a
+    reloaded chat shows where the reset happened. Best effort: never fails the reset."""
+    try:
+        from app.models.models import ConversationModel
+        from app.services.conversation_summary_service import CHAT_RESET_MARKER
+
+        conv_id = _conversation_id_from_thread_id(thread_id)
+        if conv_id:
+            ConversationModel(user_id).save_message(
+                conversation_id=conv_id, message=CHAT_RESET_MARKER, role='bot'
+            )
+    except Exception as exc:
+        logger.warning("Could not save the chat reset marker for %s: %s", thread_id, type(exc).__name__)
+
+
 @bp.route('/thread/<thread_id>/reset', methods=['POST'])
 @login_required
 def reset_thread_conversation_route(thread_id):
@@ -2517,6 +2533,7 @@ def reset_thread_conversation_route(thread_id):
             result = reset_thread_conversation(thread_id)
             if not result.get('success'):
                 return jsonify({'error': 'Could not reset the chat. Please try again.'}), 500
+            _save_chat_reset_marker(user_id, thread_id)
             return jsonify({
                 'success': True,
                 'message': result.get('message', 'Conversation reset successfully'),

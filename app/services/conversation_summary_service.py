@@ -27,6 +27,10 @@ SUMMARY_PROMPT = (
     "format and ensure the tone is neutral and professional."
 )
 
+# Saved to chat history when the teacher resets a chat. The checkpoint is cleared on reset but
+# chat history is kept, so a "summarize our chat" reply must start after the latest marker.
+CHAT_RESET_MARKER = "Chat was reset here. Earlier messages are not part of this conversation."
+
 SUMMARY_INTENT_PHRASES = {
     "summarize",
     "summary",
@@ -548,9 +552,20 @@ class ConversationSummaryService:
             latest_message = messages[-1] if messages else None
 
             if request_text and messages:
-                text = ConversationSummaryService._generate_summary_text(
-                    messages, user_id=user_id, request_text=request_text
-                ) or ConversationSummaryService._fallback_summary_from_messages(messages)
+                # Live: after a reset, "summarize what we discussed" still described the
+                # pre-reset chat (a wrong year that was only in the old part).
+                last_reset = max(
+                    (i for i, m in enumerate(messages)
+                     if (getattr(m, "message", "") or "").strip() == CHAT_RESET_MARKER),
+                    default=-1,
+                )
+                since_reset = messages[last_reset + 1:]
+                if not any(getattr(m, "role", "") == "bot" for m in since_reset):
+                    text = "Nothing has been discussed yet since the chat was reset."
+                else:
+                    text = ConversationSummaryService._generate_summary_text(
+                        since_reset, user_id=user_id, request_text=request_text
+                    ) or ConversationSummaryService._fallback_summary_from_messages(since_reset)
                 return {
                     "summary": text,
                     "generated_at": datetime.utcnow(),
