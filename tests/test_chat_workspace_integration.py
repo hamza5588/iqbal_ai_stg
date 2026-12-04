@@ -528,12 +528,10 @@ def test_splitter_runs_only_when_the_wording_hints_at_a_second_task(monkeypatch)
     calls = []
 
     class _SplitLlm:
-        def with_structured_output(self, schema):
-            return self
-
+        # Plain text, as gpt-oss on Groq answers (structured output failed there: tool_use_failed).
         def invoke(self, prompt):
             calls.append(prompt)
-            return rag_service._StepSplit(steps=["summarize the pdf", "make 5 MCQs from the previous answer"])
+            return AIMessage(content='["summarize the pdf", "make 5 MCQs from the previous answer"]')
 
     monkeypatch.setattr(rag_service, "_get_router_llm", lambda user_id, provider: _SplitLlm())
     split = rag_service._split_message_into_steps
@@ -569,3 +567,12 @@ def test_chat_node_uses_the_splitter_when_the_router_leaves_steps_empty(db, monk
     assert [c["last_user_msg_text"] for c in calls] == [full, steps[0]]
     last_human = [m for m in llm.seen[0] if isinstance(m, HumanMessage)][-1]
     assert last_human.content == steps[0]
+
+
+def test_step_list_parsing():
+    parse = rag_service._parse_step_list
+    assert parse('["a", "b"]') == ["a", "b"]
+    assert parse('{\n  "steps": ["a", "b"]\n}') == ["a", "b"]
+    assert parse('```json\n["a", "b"]\n```') == ["a", "b"]
+    assert parse("[]") == []
+    assert parse("no list here") is None and parse("") is None
