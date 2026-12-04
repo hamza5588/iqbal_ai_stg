@@ -624,3 +624,76 @@ def test_save_request_names_the_active_lesson(db, monkeypatch):
     system = llm.seen[0][0].content
     assert f"Save request: the lesson to save is {active['id']}" in system
     assert "do not ask which lesson" in system
+
+
+def test_mcqs_from_a_lesson_edit_that_lesson():
+    """Staging UI test: 'make 5 MCQs from this lesson' opened L4, a copy of L3 with the MCQs."""
+    router = rag_service.RouterOutput(
+        intent="lesson_generation", target="lesson", referenced_lesson="L3", lesson_requirements="5 MCQs",
+    )
+    edited = rag_service._lesson_add_on_as_edit(router, "make 5 MCQs from this lesson")
+    assert edited.intent == "lesson_modification" and edited.referenced_lesson == "L3"
+    assert rag_service._lesson_add_on_as_edit(router, "is lesson ka quiz banao").intent == "lesson_modification"
+    # An explicitly new lesson, or one that is not questions/practice, still opens a new lesson.
+    assert rag_service._lesson_add_on_as_edit(router, "make a new lesson with MCQs from L3").intent == "lesson_generation"
+    plain = rag_service.RouterOutput(intent="lesson_generation", target="lesson", referenced_lesson="L3")
+    assert rag_service._lesson_add_on_as_edit(plain, "make a shorter lesson from L3").intent == "lesson_generation"
+    topic = rag_service.RouterOutput(intent="lesson_generation", target="topic", topic="x")
+    assert rag_service._lesson_add_on_as_edit(topic, "lesson on x with MCQs") is topic
+
+
+def test_edit_summary_shows_only_the_changed_sections():
+    base = "## Lesson Title: Logs\n\n### Objectives\n" + "Know logs. " * 30 + "\n\n### Summary\n" + "Done. " * 30
+    mcqs = "### Multiple-Choice Questions\n1. What is log 100?\n- A) 2\n- B) 10"
+    ws = chat_workspace.empty_workspace()
+    lesson = chat_workspace.add_lesson(ws, base, "Logs")
+    assert chat_workspace.edit_summary(ws) is None            # no earlier version yet
+    chat_workspace.add_version(lesson, base.replace("### Summary", mcqs + "\n\n### Summary"))
+    summary = chat_workspace.edit_summary(ws)
+    assert summary.startswith(f'Updated lesson {lesson["id"]} "Logs" (now version 2 of 2).')
+    assert summary.endswith(mcqs) and "Know logs" not in summary
+    chat_workspace.add_version(lesson, "## Totally different\n\nnew text " * 20)
+    assert chat_workspace.edit_summary(ws) is None            # rewritten: show the whole lesson
+
+
+def test_a_lesson_edit_reply_shows_only_the_changed_part(db, monkeypatch):
+    chat_workspace.load_for_thread(THREAD)                     # v1 = OLD_LESSON
+    added = "## Practice\n1. Solve x^2-4=0."
+    edited = OLD_LESSON + "\n\n" + added
+    token = begin_turn_request("id:setup-edit", THREAD)
+    try:
+        assert _update(edited)["success"] is True
+    finally:
+        end_turn_request(token)
+    call = {"name": "update_lesson_tool", "args": {"full_lesson_text": edited}, "id": "e1", "type": "tool_call"}
+    messages = [
+        HumanMessage(content="add a practice question", id="h-edit"),
+        AIMessage(content="", tool_calls=[call], id="a-edit"),
+        ToolMessage(content=json.dumps({"success": True, "reason": "Lesson draft updated."}),
+                    tool_call_id="e1", name="update_lesson_tool", id="t-edit"),
+    ]
+    llm = _LessonLlm(edited)                                   # the model repeats the whole lesson
+    router = rag_service.RouterOutput(intent="lesson_modification")
+    result, _ = _drive_chat_node(monkeypatch, router, messages, llm)
+    reply = result["messages"][-1].content
+    assert reply.startswith("Updated lesson") and reply.endswith(added)
+    assert "Objectives" not in reply
+
+
+def test_show_full_lesson_returns_the_active_lesson(db, monkeypatch):
+    chat_workspace.load_for_thread(THREAD)
+    messages = [HumanMessage(content="show the full lesson", id="h-show")]
+    llm = _LessonLlm("should not be called")
+    router = rag_service.RouterOutput(intent="lesson_qa", lesson_version_action="show")
+    result, _ = _drive_chat_node(monkeypatch, router, messages, llm)
+    assert OLD_LESSON in result["messages"][-1].content
+    assert llm.seen == []
+    assert rag_service._SHOW_FULL_LESSON_RE.search("poora lesson dikhao")
+    assert not rag_service._SHOW_FULL_LESSON_RE.search("explain the lesson")
+
+
+def test_page_range_example_fits_the_document():
+    from app.utils import lesson_sources
+    small = lesson_sources.options_reply([], [], num_pages=8, language="en")
+    assert "pages 1-3" in small and "10-15" not in small
+    assert "pages 10-15" in lesson_sources.options_reply([], [], num_pages=200, language="en")

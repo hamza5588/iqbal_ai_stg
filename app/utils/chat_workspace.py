@@ -198,6 +198,43 @@ def add_version(lesson: Dict[str, Any], text: str, note: str = "edited") -> bool
     return True
 
 
+_SECTION_HEADING_RE = re.compile(r"(?m)^(?=#{1,6}\s)")
+
+
+def _sections(text: str) -> List[str]:
+    return [part.strip() for part in _SECTION_HEADING_RE.split(text or "") if part.strip()]
+
+
+def changed_sections(old: str, new: str) -> List[str]:
+    """The sections (split at markdown headings) of `new` that are not in `old` word for word."""
+    before = {" ".join(part.split()) for part in _sections(old)}
+    return [part for part in _sections(new) if " ".join(part.split()) not in before]
+
+
+def edit_summary(ws: Dict[str, Any], max_share: float = 0.6) -> Optional[str]:
+    """What the latest edit of the active lesson changed, for the chat reply.
+
+    None when there is no earlier version or the edit rewrote most of the lesson (then the
+    whole lesson is the clearer reply).
+    """
+    lesson = active_lesson(ws)
+    if lesson is None or lesson.get("head", 0) < 1:
+        return None
+    new = lesson_text(lesson)
+    old = lesson["versions"][lesson["head"] - 1]["text"]
+    changed = changed_sections(old, new)
+    if not changed or sum(len(part) for part in changed) > max_share * len(new):
+        return None
+    version, total = lesson["head"] + 1, len(lesson["versions"])
+    return (
+        f"Updated lesson {lesson['id']} \"{lesson.get('title') or 'Lesson'}\" "
+        f"(now version {version} of {total}). "
+        f"{'This part was' if len(changed) == 1 else 'These parts were'} added or changed; "
+        "the rest of the lesson is the same. Say \"undo\" to go back, or \"show the full lesson\" to see all of it.\n\n"
+        + "\n\n".join(changed)
+    )
+
+
 def _title_from_text(text: str) -> str:
     for line in (text or "").splitlines():
         line = re.sub(r"^[#*\s>-]+|[*#\s]+$", "", line).strip()

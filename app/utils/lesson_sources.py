@@ -300,9 +300,12 @@ def options_reply(
         lines.append(label)
         lines.extend(f"- {t}" for t in list(topics)[:6])
     if num_pages:
+        # The example range must exist in this document (an 8-page PDF was offered "pages 10-15").
+        first, last = (10, 15) if num_pages >= 15 else (1, max(1, min(3, num_pages)))
+        example = f"{first}-{last}" if last > first else str(first)
         lines.append(
-            f"- Kisi page range se (jaise pages 10-15; document mein {num_pages} pages hain)" if roman
-            else f"- From a page range (for example pages 10-15; the document has {num_pages} pages)"
+            f"- Kisi page range se (jaise pages {example}; document mein {num_pages} pages hain)" if roman
+            else f"- From a page range (for example pages {example}; the document has {num_pages} pages)"
         )
     lines.append(
         "- Poore document ka overview lesson" if roman else "- An overview lesson of the whole document"

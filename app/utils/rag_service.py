@@ -5978,8 +5978,8 @@ class RouterOutput(BaseModel):
     referenced_lesson: Optional[str] = Field(
         default=None, description="L-id of the lesson the message refers to, e.g. L2.",
     )
-    lesson_version_action: Optional[Literal["undo", "redo"]] = Field(
-        default=None, description="undo/redo of the referenced lesson's last change.",
+    lesson_version_action: Optional[Literal["undo", "redo", "show"]] = Field(
+        default=None, description="undo/redo of the referenced lesson's last change; show = display it in full.",
     )
     standalone_request: Optional[str] = Field(
         default=None,
@@ -6074,17 +6074,17 @@ Also fill these fields; leave them null/empty when they do not apply:
   document (search the document - the default for ordinary questions), topic (a named topic, chapter or section; fill topic), pages (a page or page range; fill page_start and page_end), whole_document (the entire document), prior_answer (an earlier answer - "it", "this", "is se", "upar wala", "that answer" right after an answer; fill referenced_answers), conversation (everything discussed so far), pasted_text (text the user pasted in this message), lesson (an existing lesson in the workspace; fill referenced_lesson), unclear (a lesson request that names no topic and no source, e.g. only "make a lesson").
 - referenced_answers: the A-numbers the message refers to. "it"/"this"/"is"/"upar wala" means the object under "Currently discussed" - when that is an answer, use its number.
 - referenced_lesson: the L-id the message refers to. "the lesson" means the active lesson; "it"/"this" means a lesson only when "Currently discussed" is that lesson; "the first lesson" means L1; "the quadratic lesson" means the lesson with that title.
-- lesson_version_action: "undo" when the user wants a lesson's previous version back (undo, revert, pichla version wapas lao); "redo" to re-apply an undone change. Use intent=lesson_modification.
+- lesson_version_action: "undo" when the user wants a lesson's previous version back (undo, revert, pichla version wapas lao); "redo" to re-apply an undone change; "show" when the user only wants to see a lesson's full text (show the full lesson, poora lesson dikhao). Use intent=lesson_modification for undo/redo and intent=lesson_qa for show.
 - standalone_request: the current message rewritten so it is understood without the conversation: replace it/this/that/upar wala with what they refer to. Keep the user's language. Null for greetings.
 - lesson_requirements: for lesson requests, one line with any wishes about grade, duration, language, format (lesson plan, worksheet, quiz, MCQs, slides outline, handout), difficulty, examples or exercises. Null if none.
 - steps: ONLY when the message asks for two or more SEPARATE tasks that each need their own answer (e.g. "summarize page 5 and then make a lesson from it", "explain photosynthesis aur phir 5 MCQs banao"): list each task as a standalone request, in the order the user wants them, in the user's language. A later task that uses an earlier one's result says so ("make a lesson from the previous answer (the summary of page 5)"). Null for one task, even a long one with many requirements ("a lesson on X with examples, a quiz and homework" is ONE task; "explain X and Y" is ONE question). When steps is filled, fill intent and the other fields for the FIRST step.
 
 Rules with the workspace:
 - When "Currently discussed" is an answer, "it"/"this"/"is"/"isko"/"iska" means THAT answer, never a lesson - even if the message says "lesson" or "lesson plan" (that is what to make, not what it refers to). A lesson is referred to only by "the lesson", its L-id, its position (first, last) or its title.
-- When "Currently discussed" is a lesson, "it"/"this"/"is"/"isko"/"iska" means THAT lesson, never an older answer: a quiz/worksheet "of it" is target=lesson, and a change "to it" is lesson_modification.
+- When "Currently discussed" is a lesson, "it"/"this"/"is"/"isko"/"iska" means THAT lesson, never an older answer: a quiz/worksheet "of it" or a change "to it" is lesson_modification of that lesson.
 - A question ABOUT an existing lesson (explain step 3 of the lesson, which pages did the lesson use) -> intent=lesson_qa with referenced_lesson. It never changes the lesson.
 - A change to an existing lesson (add, remove, simplify, translate, rename, shorten) -> intent=lesson_modification with referenced_lesson.
-- Something NEW made from a lesson (a quiz, worksheet or handout from L1) -> intent=lesson_generation, target=lesson, referenced_lesson.
+- Questions or practice FOR a lesson (a quiz, MCQs, worksheet, exercises, homework from L1) are added to that lesson as a new version -> intent=lesson_modification, referenced_lesson, lesson_requirements. Only a separate NEW lesson made from a lesson ("make a new/separate lesson from L1") is intent=lesson_generation, target=lesson.
 - A lesson from an earlier answer -> intent=lesson_generation, target=prior_answer, referenced_answers.
 - A question about an earlier answer (explain it, why) stays own_answer_followup; set referenced_answers.
 
@@ -6094,14 +6094,15 @@ More examples:
 20. "poori kitaab ka lesson bana do" -> intent=lesson_generation, target=whole_document, reply_language=roman_urdu
 21. "make a lesson" (nothing else, no recent answer it could mean) -> intent=lesson_generation, target=unclear
 22. (L2 active) "undo the last change" -> intent=lesson_modification, referenced_lesson=L2, lesson_version_action=undo
+22b. (L2 active) "show the full lesson" -> intent=lesson_qa, referenced_lesson=L2, lesson_version_action=show
 23. "in the quadratic lesson, why is x=2 in example 3?" -> intent=lesson_qa, referenced_lesson=(the L-id titled quadratic...)
-24. "make 10 MCQs from the first lesson" -> intent=lesson_generation, target=lesson, referenced_lesson=L1, lesson_requirements="10 MCQs"
+24. "make 10 MCQs from the first lesson" -> intent=lesson_modification, referenced_lesson=L1, lesson_requirements="10 MCQs" (added to L1)
 25. "jo ab tak discuss kiya us ka lesson banao" -> intent=lesson_generation, target=conversation
 26. "lesson on photosynthesis" -> intent=lesson_generation, target=topic, topic="photosynthesis"
 27. (Currently discussed: A6; lessons L1, L2 also exist) "is ka lesson plan bana do" -> intent=lesson_generation, target=prior_answer, referenced_answers=[6] ("is" is the answer being discussed)
 28. (Currently discussed: A6; lessons exist) "is ko asaan kar do" -> intent=own_answer_followup, referenced_answers=[6] (simplify that answer; no lesson changes)
 29. (Currently discussed: L2) "isko asaan kar do" -> intent=lesson_modification, referenced_lesson=L2
-30. (Currently discussed: L2) "is ka quiz bana do" -> intent=lesson_generation, target=lesson, referenced_lesson=L2, lesson_requirements="quiz"
+30. (Currently discussed: L2) "is ka quiz bana do" -> intent=lesson_modification, referenced_lesson=L2, lesson_requirements="quiz" (added to L2)
 31. "page 5 summarize karo aur us ka lesson banao" -> intent=document_qa, requested_pages=[5], steps=["page 5 summarize karo", "pichle jawab (page 5 ki summary) se lesson banao"]
 32. "summarize the pdf, then list its formulas, then make a lesson on quadratic equations" -> intent=document_qa, steps=["summarize the pdf", "list the formulas in the pdf", "make a lesson on quadratic equations"]
 33. "make a lesson on fractions with a 5-question quiz at the end" -> intent=lesson_generation, target=topic, topic="fractions", lesson_requirements="5-question quiz at the end", steps=null (one lesson)
@@ -6273,6 +6274,29 @@ def _sanitize_workspace_fields(verdict: "RouterOutput", *, has_document: bool) -
     return verdict.model_copy(update=update) if update else verdict
 
 
+# Questions or practice made "from a lesson" belong in that lesson. The router used to open a new
+# lesson for them (staging UI test: "make 5 MCQs from this lesson" made L4, a full copy of L3 with
+# the MCQs buried near the end), so the teacher saw the same lesson twice.
+_LESSON_ADD_ON_RE = re.compile(
+    r"\b(mcqs?|quiz(?:zes)?|questions?|sawal(?:at|aat)?|worksheets?|exercises?|practice|homework|"
+    r"assessments?|test|ma?sh?q|tamreen(?:at)?)\b",
+    re.IGNORECASE,
+)
+_NEW_LESSON_WORD_RE = re.compile(
+    r"\b(new|separate|another|copy|naya|nayi|naye|alag|dusra|doosra|dusri|doosri)\b", re.IGNORECASE,
+)
+
+
+def _lesson_add_on_as_edit(verdict: "RouterOutput", message: str) -> "RouterOutput":
+    """A quiz/MCQs/worksheet from an existing lesson edits that lesson instead of copying it."""
+    if verdict.intent != "lesson_generation" or verdict.target != "lesson" or not verdict.referenced_lesson:
+        return verdict
+    wanted = f"{message or ''} {verdict.lesson_requirements or ''}"
+    if not _LESSON_ADD_ON_RE.search(wanted) or _NEW_LESSON_WORD_RE.search(message or ""):
+        return verdict
+    return verdict.model_copy(update={"intent": "lesson_modification", "target": None})
+
+
 def _chat_max_steps() -> int:
     return max(0, min(5, _chat_safe_int_env("RAG_CHAT_MAX_STEPS", 3)))
 
@@ -6423,6 +6447,7 @@ def _classify_turn_intent_traced(
                 _router_fallback_from_regex(last_user_msg_text), True, "invalid_verdict_type"
             )
         verdict = _sanitize_workspace_fields(verdict, has_document=has_document)
+        verdict = _lesson_add_on_as_edit(verdict, last_user_msg_text)
         pages = [p for p in (verdict.requested_pages or []) if isinstance(p, int) and 0 <= p <= 100000]
         if pages != list(verdict.requested_pages or []) or len(pages) > 3:
             verdict = verdict.model_copy(update={"requested_pages": pages[:3]})
@@ -8239,6 +8264,41 @@ def _chat_limit_messages_for_llm(
     return [system_message, *limited_messages]
 
 
+_SHOW_FULL_LESSON_RE = re.compile(
+    r"\b(show|display|see|view)\b.{0,20}\b(full|whole|complete|entire)\b.{0,12}\blesson\b"
+    r"|\b(poora|pura|poori|puri|mukammal)\s+lesson\b.{0,12}\b(dikha|dikhao|dikhaen|dikhayen|dikhaiye|dekhna)",
+    re.IGNORECASE,
+)
+
+
+def _lesson_edit_reply(thread_id_str: Optional[str], language: Optional[str]) -> Optional[str]:
+    """For an edit of an existing lesson: only the changed part, not the whole lesson again.
+
+    Staging UI test: after "add 3 exercises" or "make 5 MCQs from this lesson" the chat showed
+    the lesson's title and objectives, and the new part was far below. None when there is no
+    earlier version or most of the lesson changed.
+    """
+    if not thread_id_str:
+        return None
+    try:
+        ws = _ws.load_for_thread(thread_id_str, sync=False)
+        text = _ws.edit_summary(ws)
+    except Exception:
+        logger.debug("chat: edit summary unavailable for %s", thread_id_str, exc_info=True)
+        return None
+    if text and language == "roman_urdu":
+        head, _, body = text.partition("\n\n")
+        lesson = _ws.active_lesson(ws) or {}
+        head = (
+            f"Lesson {lesson.get('id')} \"{lesson.get('title') or 'Lesson'}\" update ho gaya "
+            f"(ab version {lesson.get('head', 0) + 1}, kul {len(lesson.get('versions') or [])}). "
+            "Neeche sirf naya ya badla hua hissa hai; baqi lesson wahi hai. Wapas jaane ke liye "
+            "\"undo\" likhein, poora lesson dekhne ke liye \"poora lesson dikhao\"."
+        )
+        text = f"{head}\n\n{body}"
+    return text
+
+
 def _lesson_stored_this_turn(
     turn_messages: List[BaseMessage], thread_id_str: Optional[str], router_intent: Optional[str],
 ) -> str:
@@ -8768,7 +8828,19 @@ def _chat_invoke_llm_with_retry(
                     # and a quality-gate rewrite would show text that was never saved (staging UI
                     # test: 4 rewrites, 130 s, and the chat showed a different lesson than My
                     # Lessons; one rewrite failed on Groq and the turn ended "not changed").
-                    if _reply_is_not_the_lesson(response_content, stored_lesson):
+                    edit_reply = (
+                        _lesson_edit_reply(thread_id_str, (turn_ctx or {}).get("reply_language"))
+                        if router_intent == "lesson_modification" else None
+                    )
+                    if edit_reply:
+                        logger.info("chat: lesson edited this turn; showing only the changed part")
+                        response_content = edit_reply
+                        try:
+                            response.content = response_content
+                        except Exception:
+                            response = AIMessage(content=response_content)
+                        _mark_step("reply_used_lesson_edit_summary")
+                    elif _reply_is_not_the_lesson(response_content, stored_lesson):
                         logger.info(
                             "chat: lesson stored this turn; showing it instead of a %d-char reply",
                             len(response_content or ""),
@@ -9820,6 +9892,10 @@ _VERSION_REPLIES = {
         "en": 'Lesson {id} "{title}" is already at its latest version, so there is nothing to redo.',
         "roman_urdu": 'Lesson {id} "{title}" pehle hi apne aakhri version par hai, redo karne ko kuch nahi.',
     },
+    "ok_show": {
+        "en": 'Lesson {id} "{title}" (version {v} of {n}):\n\n{text}',
+        "roman_urdu": 'Lesson {id} "{title}" (version {v}, kul {n}):\n\n{text}',
+    },
     "no_lesson": {
         "en": "There is no lesson in this chat yet, so there is nothing to undo.",
         "roman_urdu": "Is chat mein abhi koi lesson nahi, is liye undo karne ko kuch nahi.",
@@ -10431,6 +10507,7 @@ def chat_node(state: ChatState, config=None):
         reply_language = getattr(router_output, "reply_language", None)
         if reply_language is None and _looks_roman_urdu(last_human_text):
             reply_language = "roman_urdu"
+        turn_ctx["reply_language"] = reply_language
         intent = router_output.intent
 
         # A lesson request that names no source: offer real choices instead of searching.
@@ -10480,6 +10557,19 @@ def chat_node(state: ChatState, config=None):
                     _lesson_version_reply(outcome, version_action, lesson, reply_language),
                     "acknowledgement" if outcome != "ok" else "answer",
                 )
+
+        # Show a lesson in full: the edit reply shows only the changed part (see
+        # _lesson_edit_reply), so the whole lesson must be one short request away.
+        if (
+            intent in ("lesson_qa", "lesson_modification")
+            and (version_action == "show" or _SHOW_FULL_LESSON_RE.search(last_human_text or ""))
+            and turn_ctx.get("trusted")
+        ):
+            lesson = _ws.active_lesson(_ws.load_for_thread(thread_id_str, sync=False))
+            return _workspace_reply(
+                _lesson_version_reply("ok" if lesson else "no_lesson", "show", lesson, reply_language),
+                "answer" if lesson else "acknowledgement",
+            )
 
         # A new lesson: its first write opens a new lesson in the workspace (see
         # update_lesson_tool), so earlier lessons stay available and are not overwritten.
