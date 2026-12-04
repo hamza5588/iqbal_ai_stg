@@ -5,6 +5,8 @@ from app.utils.rag_service import (
     LESSON_FINALIZED_REPLY,
     begin_chat_request,
     end_chat_request,
+    make_chat_step_message,
+    take_chat_pending_steps,
     fail_chat_turn,
     chat_summary_break,
     get_chat_final_kind,
@@ -955,6 +957,21 @@ def _verified_turn_status(reply_kind: Optional[str], text: str) -> Optional[str]
     return None
 
 
+# "summarize our chat AND make a lesson from it": more than a summary. Such a message goes to
+# the chat graph, whose router splits it into steps, instead of the summary-only shortcut.
+_MORE_THAN_SUMMARY_RE = re.compile(
+    r"\b(?:and|aur|or|phir|then|also|plus|after that|us\s+ke\s+baad|is\s+ke\s+baad)\b"
+    r".*\b(?:lessons?|lectures?|lesson\s+plan|quiz(?:zes)?|mcqs?|worksheets?|tests?|questions?|"
+    r"exercises?|homework|handouts?|notes|slides?|explain|bana\w*|banao|make|create|generate|likh\w*|"
+    r"translate|tarjuma)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _asks_more_than_a_summary(message: str) -> bool:
+    return bool(_MORE_THAN_SUMMARY_RE.search(message or ""))
+
+
 @bp.route('/chat', methods=['POST'])
 @login_required
 def chat():
@@ -1071,7 +1088,7 @@ def chat():
         _has_document_for_summary = bool(
             _summary_thread and thread_has_document(str(_summary_thread).strip())
         )
-        if ConversationSummaryService.is_summary_intent(
+        if not isinstance(data.get('chat_step'), dict) and not _asks_more_than_a_summary(message) and ConversationSummaryService.is_summary_intent(
             message,
             user_id=user_id,
             has_document=_has_document_for_summary,
@@ -1388,100 +1405,163 @@ def chat():
             except Exception:
                 pass
             # #endregion
-            # Create HumanMessage. The server picks its ID (never the client), once per request:
-            # it is this turn's key for saved turn data, and the same message is reused if the
-            # database fails and the graph is run again.
-            human_message = HumanMessage(content=message, id=str(uuid.uuid4()))
-            request_token = begin_chat_request("id:" + human_message.id, thread_id)
-            # Always sent, so no earlier turn's flag can be read. (The summary check that can set
-            # it is added with the summary follow-up work.)
-            graph_input = {
-                "messages": [human_message],
-                "context_break": chat_summary_break(thread_id, conversation_id),
-            }
-
-            # Release DB session before long-running invoke so other requests aren't blocked (avoids connection pool exhaustion and long lock waits)
-            if 'db' in g:
-                _db = g.pop('db')
+            # Multi-step requests ("summarize page 5 and make a lesson from it"): the router splits
+            # the message; each step runs as its own graph turn with its own reply. A client that
+            # sends supports_steps runs the later steps itself (one request each, so every reply
+            # shows as soon as it is ready); otherwise they run here within a time budget.
+            raw_step = data.get('chat_step')
+            step_number = 0
+            step_total = 0
+            if isinstance(raw_step, dict):
                 try:
-                    _db.commit()
-                except Exception:
-                    _db.rollback()
-                finally:
-                    _db.close()
+                    step_number = int(raw_step.get('n') or 0)
+                    step_total = int(raw_step.get('total') or 0)
+                except (TypeError, ValueError):
+                    step_number = step_total = 0
+                if not (2 <= step_number <= max(step_total, 2) <= 10):
+                    step_number = step_total = 0
+            client_runs_steps = bool(data.get('supports_steps'))
+            request_started = time.monotonic()
 
-            # Invoke the chatbot - LangGraph returns the final state
-            # #region agent log
-            try:
-                if enable_debug_file_logs:
-                    with open(_log_path, 'a', encoding='utf-8') as _f:
-                        _f.write(_json.dumps({"location": "rag_routes.py:chat:invoke_start", "message": "chatbot.invoke start", "data": {}, "timestamp": __import__('time').time() * 1000, "sessionId": "debug-session", "hypothesisId": "H4"}) + "\n")
-            except Exception:
-                pass
-            # #endregion
-            turn_key = "id:" + human_message.id
-            try:
-                state = chatbot.invoke(
-                    graph_input,
-                    config=config
-                )
-            except GroqBusyError as busy_exc:
-                fail_reply = fail_chat_turn(thread_id, turn_key, busy_exc)
-                if fail_reply is None:
-                    raise
-                state = {"messages": [fail_reply]}
-            except Exception as invoke_err:
-                if not _is_transient_db_connection_error(invoke_err):
-                    raise
-                logger.warning(
-                    "RAG chat invoke hit transient DB connection error; resetting engine and retrying once. "
-                    "thread_id=%s user_id=%s err=%s",
-                    thread_id,
-                    user_id,
-                    type(invoke_err).__name__,
-                )
+            def _run_chat_turn(human_message):
+                """Run one graph turn for `human_message`; return its reply and any later steps."""
+                nonlocal request_token
+                if request_token is not None:
+                    end_chat_request(request_token)
+                    request_token = None
+                request_token = begin_chat_request("id:" + human_message.id, thread_id)
+                # Always sent, so no earlier turn's flag can be read. (The summary check that can set
+                # it is added with the summary follow-up work.)
+                graph_input = {
+                    "messages": [human_message],
+                    "context_break": chat_summary_break(thread_id, conversation_id),
+                }
+
+                # Release DB session before long-running invoke so other requests aren't blocked (avoids connection pool exhaustion and long lock waits)
+                if 'db' in g:
+                    _db = g.pop('db')
+                    try:
+                        _db.commit()
+                    except Exception:
+                        _db.rollback()
+                    finally:
+                        _db.close()
+
+                # Invoke the chatbot - LangGraph returns the final state
+                # #region agent log
                 try:
-                    from app.utils.db import reset_db_engine
-                    reset_db_engine()
+                    if enable_debug_file_logs:
+                        with open(_log_path, 'a', encoding='utf-8') as _f:
+                            _f.write(_json.dumps({"location": "rag_routes.py:chat:invoke_start", "message": "chatbot.invoke start", "data": {}, "timestamp": __import__('time').time() * 1000, "sessionId": "debug-session", "hypothesisId": "H4"}) + "\n")
                 except Exception:
-                    logger.warning("Failed to reset DB engine before retry", exc_info=True)
-                state = chatbot.invoke(
-                    graph_input,
-                    config=config
-                )
-            # #region agent log
-            _msgs = state.get("messages", [])
-            try:
-                if enable_debug_file_logs:
-                    with open(_log_path, 'a', encoding='utf-8') as _f:
-                        _f.write(_json.dumps({"location": "rag_routes.py:chat:invoke_done", "message": "chatbot.invoke done", "data": {"messages_len": len(_msgs)}, "timestamp": __import__('time').time() * 1000, "sessionId": "debug-session", "hypothesisId": "H4"}) + "\n")
-            except Exception:
-                pass
-            # #endregion
+                    pass
+                # #endregion
+                turn_key = "id:" + human_message.id
+                try:
+                    state = chatbot.invoke(
+                        graph_input,
+                        config=config
+                    )
+                except GroqBusyError as busy_exc:
+                    fail_reply = fail_chat_turn(thread_id, turn_key, busy_exc)
+                    if fail_reply is None:
+                        raise
+                    state = {"messages": [fail_reply]}
+                except Exception as invoke_err:
+                    if not _is_transient_db_connection_error(invoke_err):
+                        raise
+                    logger.warning(
+                        "RAG chat invoke hit transient DB connection error; resetting engine and retrying once. "
+                        "thread_id=%s user_id=%s err=%s",
+                        thread_id,
+                        user_id,
+                        type(invoke_err).__name__,
+                    )
+                    try:
+                        from app.utils.db import reset_db_engine
+                        reset_db_engine()
+                    except Exception:
+                        logger.warning("Failed to reset DB engine before retry", exc_info=True)
+                    state = chatbot.invoke(
+                        graph_input,
+                        config=config
+                    )
+                # #region agent log
+                _msgs = state.get("messages", [])
+                try:
+                    if enable_debug_file_logs:
+                        with open(_log_path, 'a', encoding='utf-8') as _f:
+                            _f.write(_json.dumps({"location": "rag_routes.py:chat:invoke_done", "message": "chatbot.invoke done", "data": {"messages_len": len(_msgs)}, "timestamp": __import__('time').time() * 1000, "sessionId": "debug-session", "hypothesisId": "H4"}) + "\n")
+                except Exception:
+                    pass
+                # #endregion
 
-            reply_kind = get_chat_final_kind(state, turn_key, thread_id)
-            raw_response = message_text((state.get("messages") or [])[-1]) if (state.get("messages") or []) else ""
-            if reply_kind == "combined":
-                response_content = raw_response
+                reply_kind = get_chat_final_kind(state, turn_key, thread_id)
+                raw_response = message_text((state.get("messages") or [])[-1]) if (state.get("messages") or []) else ""
+                if reply_kind == "combined":
+                    response_content = raw_response
+                else:
+                    response_content = clean_user_reply(raw_response)
+
+                if not isinstance(response_content, str) or not response_content.strip():
+                    logger.warning(
+                        "RAG chat produced empty response after invoke (no route recovery). "
+                        "thread_id=%s user_id=%s",
+                        thread_id,
+                        user_id,
+                    )
+                    response_content = ERROR_TEXTS["empty_reply"]
+
+                # Last-resort fallback to avoid blank frontend messages.
+                if not isinstance(response_content, str) or not response_content.strip():
+                    response_content = ROUTE_EMPTY_FALLBACK
+
+                turn_status = _verified_turn_status(reply_kind, response_content)
+                if turn_status is None and response_content.strip() in (ERROR_TEXTS["empty_reply"], ROUTE_EMPTY_FALLBACK):
+                    turn_status = "error"
+
+                return {
+                    'message': response_content,
+                    'kind': reply_kind,
+                    'turn_status': turn_status,
+                    'lesson_finalized': response_content.strip() == LESSON_FINALIZED_REPLY,
+                    'pending': take_chat_pending_steps(turn_key, thread_id),
+                }
+
+            # The server picks each message's ID (never the client), once per request: it is the
+            # turn's key for saved turn data, and the same message is reused if the database
+            # fails and the graph is run again.
+            if step_number:
+                first_message = make_chat_step_message(message, number=step_number, total=step_total)
             else:
-                response_content = clean_user_reply(raw_response)
-
-            if not isinstance(response_content, str) or not response_content.strip():
-                logger.warning(
-                    "RAG chat produced empty response after invoke (no route recovery). "
-                    "thread_id=%s user_id=%s",
-                    thread_id,
-                    user_id,
+                first_message = HumanMessage(content=message, id=str(uuid.uuid4()))
+            step_results = [_run_chat_turn(first_message)]
+            next_steps = list(step_results[0]['pending'])
+            total_steps = 1 + len(next_steps)
+            inline_budget = float(os.getenv("RAG_CHAT_INLINE_STEPS_BUDGET_SECONDS", "120"))
+            if next_steps and not client_runs_steps:
+                while next_steps and time.monotonic() - request_started < inline_budget:
+                    step_text = next_steps.pop(0)
+                    step_message = make_chat_step_message(
+                        step_text, number=len(step_results) + 1, total=total_steps
+                    )
+                    try:
+                        step_results.append(_run_chat_turn(step_message))
+                    except Exception as step_err:
+                        logger.warning(
+                            "RAG chat: step %d of %d failed: %s",
+                            len(step_results) + 1, total_steps, type(step_err).__name__,
+                        )
+                        next_steps.insert(0, step_text)
+                        break
+            response_content = step_results[-1]['message'] if len(step_results) == 1 else (
+                "\n\n---\n\n".join(r['message'] for r in step_results)
+            )
+            if next_steps and not client_runs_steps:
+                response_content += "\n\n---\n\n" + "\n".join(
+                    ["Next step(s) - send to continue:"] + [f"- {t}" for t in next_steps]
                 )
-                response_content = ERROR_TEXTS["empty_reply"]
-
-            # Last-resort fallback to avoid blank frontend messages.
-            if not isinstance(response_content, str) or not response_content.strip():
-                response_content = ROUTE_EMPTY_FALLBACK
-
-            turn_status = _verified_turn_status(reply_kind, response_content)
-            if turn_status is None and response_content.strip() in (ERROR_TEXTS["empty_reply"], ROUTE_EMPTY_FALLBACK):
-                turn_status = "error"
+            turn_status = step_results[-1]['turn_status'] if len(step_results) == 1 else None
 
             # Save messages to database for chat history
             db_conversation_id = None
@@ -1518,19 +1598,22 @@ def chat():
                         )
                         logger.info("Created new conversation %s for thread %s", db_conversation_id, thread_id)
                 
-                # Save user message
-                conversation_model.save_message(
-                    conversation_id=db_conversation_id,
-                    message=message,
-                    role='user'
-                )
-                
-                # Save AI response
-                conversation_model.save_message(
-                    conversation_id=db_conversation_id,
-                    message=response_content,
-                    role='bot'  # Database constraint requires 'bot' not 'assistant'
-                )
+                # Save user message (a later step of a multi-step request is not something
+                # the teacher typed: only its reply is saved)
+                if not step_number:
+                    conversation_model.save_message(
+                        conversation_id=db_conversation_id,
+                        message=message,
+                        role='user'
+                    )
+
+                # Save AI response(s): one message per step, as the chat shows them
+                for step_result in step_results:
+                    conversation_model.save_message(
+                        conversation_id=db_conversation_id,
+                        message=step_result['message'],
+                        role='bot'  # Database constraint requires 'bot' not 'assistant'
+                    )
                 
                 logger.info(f"Saved RAG chat messages to conversation {db_conversation_id} for thread {thread_id}")
             except Exception as save_error:
@@ -1553,10 +1636,22 @@ def chat():
                 'has_document': thread_has_document(thread_id),
                 # True only on the turn that finalized the lesson draft: the dashboard then
                 # saves it to My Lessons itself instead of waiting for a second Save click.
-                'lesson_finalized': response_content.strip() == LESSON_FINALIZED_REPLY,
+                'lesson_finalized': any(r['lesson_finalized'] for r in step_results),
             }
             if turn_status is not None:
                 payload['turn_status'] = turn_status
+            if len(step_results) > 1 or next_steps or step_number:
+                payload['steps'] = [
+                    {
+                        'message': r['message'],
+                        'turn_status': r['turn_status'],
+                        'lesson_finalized': r['lesson_finalized'],
+                    }
+                    for r in step_results
+                ]
+                payload['step'] = {'n': step_number or 1, 'total': step_total or total_steps}
+            if next_steps and client_runs_steps:
+                payload['next_steps'] = next_steps
             return jsonify(payload)
         finally:
             if request_token is not None:

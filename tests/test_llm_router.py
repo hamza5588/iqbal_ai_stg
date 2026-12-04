@@ -101,6 +101,8 @@ class TestRouterOutputSchema:
             "target", "topic", "page_start", "page_end", "referenced_answers",
             "referenced_lesson", "lesson_version_action", "standalone_request",
             "lesson_requirements",
+            # Multi-step messages: each task in order, run as its own turn.
+            "steps",
         }
 
 

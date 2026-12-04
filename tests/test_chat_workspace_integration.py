@@ -419,3 +419,153 @@ def test_chat_lock_token_is_not_thread_local(monkeypatch):
     handle = chat_lock.acquire_chat_lock("k", timeout_seconds=1)
     chat_lock.release_chat_lock(handle)
     assert seen.get("thread_local") is False
+
+
+# --- Multi-step messages ----------------------------------------------------------------
+
+def test_router_steps_are_cleaned():
+    clean = rag_service._clean_router_steps
+    assert clean(None) is None and clean("a, b") is None
+    assert clean(["summarize page 5"]) is None                      # one task is not a split
+    assert clean(["  summarize  page 5 ", "Summarize page 5", ""]) is None   # duplicates dropped
+    assert clean(["a", "b", "c", "d", 5]) == ["a", "b", "c"]          # capped at 3 by default
+    verdict = rag_service.RouterOutput(intent="document_qa", steps=["x"])
+    assert rag_service._sanitize_workspace_fields(verdict, has_document=True).steps is None
+
+
+def _patch_chat_node(monkeypatch, llm, classify):
+    monkeypatch.setattr(rag_service, "thread_has_document", lambda thread_id: False)
+    monkeypatch.setattr(rag_service, "_get_user_id_for_thread", lambda thread_id: 1)
+    monkeypatch.setattr(rag_service, "_chat_get_active_llm_provider", lambda: "openai")
+    monkeypatch.setattr(rag_service, "_get_rag_prompt", lambda user_id, thread_id: None)
+    monkeypatch.setattr(rag_service, "_answer_quality_gate_enabled", lambda: False)
+    monkeypatch.setattr(rag_service, "_record_router_telemetry", lambda **kwargs: None)
+    monkeypatch.setattr(
+        rag_service, "_chat_init_llms_for_turn",
+        lambda **kwargs: rag_service._ChatLlmBundle(llm, llm, llm, None),
+    )
+    monkeypatch.setattr(rag_service, "_classify_turn_intent_traced", classify)
+
+
+def _step_router(full_text, steps, step_outputs):
+    calls = []
+
+    def classify(**kwargs):
+        calls.append(kwargs)
+        text = kwargs["last_user_msg_text"]
+        if text == full_text:
+            return rag_service._RouterClassification(
+                rag_service.RouterOutput(intent="document_qa", steps=steps), False, None
+            )
+        return rag_service._RouterClassification(step_outputs[text], False, None)
+
+    return classify, calls
+
+
+def test_a_message_with_two_tasks_answers_only_the_first(db, monkeypatch):
+    full = "summarize page 5 and make a lesson from it"
+    steps = ["summarize page 5", "make a lesson from the previous answer (the summary of page 5)"]
+    classify, calls = _step_router(full, steps, {
+        steps[0]: rag_service.RouterOutput(intent="document_qa", requested_pages=[5]),
+    })
+    messages = [HumanMessage(content=full, id="h1")]
+    llm = _LessonLlm("Page 5 is about quadratic equations.")
+    _patch_chat_node(monkeypatch, llm, classify)
+    token = begin_turn_request("id:h1", THREAD)
+    try:
+        result = rag_service.chat_node({"messages": messages}, config={"configurable": {"thread_id": THREAD}})
+        pending = rag_service.take_chat_pending_steps("id:h1", THREAD)
+        assert rag_service.take_chat_pending_steps("id:h1", THREAD) == []   # taken once
+    finally:
+        end_turn_request(token)
+
+    # The router saw the whole message, then step 1 alone.
+    assert [c["last_user_msg_text"] for c in calls] == [full, steps[0]]
+    assert calls[1]["raw_messages"][-1].content == steps[0]
+    # The model was asked only step 1; the stored message keeps what the teacher typed.
+    last_human = [m for m in llm.seen[0] if isinstance(m, HumanMessage)][-1]
+    assert last_human.content == steps[0] and last_human.id == "h1"
+    assert messages[0].content == full
+    assert pending == steps[1:]
+    assert result["turn_ctx"]["step_text"] == steps[0]
+    assert result["turn_ctx"]["effective_request"]
+    assert all(m.content != full for m in result["messages"] if isinstance(m, HumanMessage))
+
+
+def test_a_later_step_is_never_split_again(db, monkeypatch):
+    step = rag_service.make_chat_step_message("make a lesson from the previous answer", number=2, total=2)
+    assert rag_service.is_chat_step_message(step) and step.id
+    router = rag_service.RouterOutput(intent="document_qa", steps=["a", "b"])
+    llm = _LessonLlm("ok")
+    messages = [
+        HumanMessage(content="summarize page 5 and make a lesson from it", id="h1"),
+        AIMessage(content="Page 5 summary", id="a1"),
+        step,
+    ]
+    result, request = _drive_chat_node(monkeypatch, router, messages, llm)
+    assert request.pending_steps == [] and request.step_text is None
+    assert "step_text" not in result["turn_ctx"]
+    last_human = [m for m in llm.seen[0] if isinstance(m, HumanMessage)][-1]
+    assert last_human.content == "make a lesson from the previous answer"
+
+
+def test_a_split_needs_a_chat_request(db, monkeypatch):
+    """Without a request to run the later steps, the message is answered whole as before."""
+    full = "summarize page 5 and make a lesson from it"
+    classify, calls = _step_router(full, ["summarize page 5", "make a lesson"], {})
+    llm = _LessonLlm("both")
+    _patch_chat_node(monkeypatch, llm, classify)
+    rag_service.chat_node(
+        {"messages": [HumanMessage(content=full, id="h1")]},
+        config={"configurable": {"thread_id": THREAD}},
+    )
+    assert len(calls) == 1
+    last_human = [m for m in llm.seen[0] if isinstance(m, HumanMessage)][-1]
+    assert last_human.content == full
+
+
+def test_splitter_runs_only_when_the_wording_hints_at_a_second_task(monkeypatch):
+    calls = []
+
+    class _SplitLlm:
+        def with_structured_output(self, schema):
+            return self
+
+        def invoke(self, prompt):
+            calls.append(prompt)
+            return rag_service._StepSplit(steps=["summarize the pdf", "make 5 MCQs from the previous answer"])
+
+    monkeypatch.setattr(rag_service, "_get_router_llm", lambda user_id, provider: _SplitLlm())
+    split = rag_service._split_message_into_steps
+    assert split("make a lesson on fractions with a quiz at the end", user_id=1, provider="openai") is None
+    assert split("what is on page 5?", user_id=1, provider="openai") is None
+    assert calls == []
+    assert split("summarize the pdf and then make 5 MCQs", user_id=1, provider="openai") == [
+        "summarize the pdf", "make 5 MCQs from the previous answer",
+    ]
+    assert "summarize the pdf and then make 5 MCQs" in calls[0]
+    monkeypatch.setenv("RAG_CHAT_MAX_STEPS", "1")
+    assert split("summarize the pdf and then make 5 MCQs", user_id=1, provider="openai") is None
+
+
+def test_chat_node_uses_the_splitter_when_the_router_leaves_steps_empty(db, monkeypatch):
+    full = "summarize the pdf and then make 5 MCQs from the summary"
+    steps = ["summarize the pdf", "make 5 MCQs from the previous answer (the summary of the pdf)"]
+    classify, calls = _step_router(full, None, {steps[0]: rag_service.RouterOutput(intent="document_qa")})
+    llm = _LessonLlm("The pdf covers quadratic equations.")
+    _patch_chat_node(monkeypatch, llm, classify)
+    monkeypatch.setattr(
+        rag_service, "_split_message_into_steps", lambda text, user_id, provider: list(steps)
+    )
+    token = begin_turn_request("id:h1", THREAD)
+    try:
+        rag_service.chat_node(
+            {"messages": [HumanMessage(content=full, id="h1")]},
+            config={"configurable": {"thread_id": THREAD}},
+        )
+        assert rag_service.take_chat_pending_steps("id:h1", THREAD) == steps[1:]
+    finally:
+        end_turn_request(token)
+    assert [c["last_user_msg_text"] for c in calls] == [full, steps[0]]
+    last_human = [m for m in llm.seen[0] if isinstance(m, HumanMessage)][-1]
+    assert last_human.content == steps[0]

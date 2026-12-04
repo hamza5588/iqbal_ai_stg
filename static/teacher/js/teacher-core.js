@@ -6262,7 +6262,10 @@ Last Updated: ${new Date().toLocaleDateString()}`;
           const body = {
             message: message,
             thread_id: window.currentRAGThreadId || null,
-            conversation_id: window.currentRAGConversationId || (typeof currentChatId === 'number' ? currentChatId : null)
+            conversation_id: window.currentRAGConversationId || (typeof currentChatId === 'number' ? currentChatId : null),
+            // A message with several tasks comes back one step at a time: this page sends
+            // the later steps itself (next_steps), so each reply shows as soon as it is ready.
+            supports_steps: true
           };
           const response = await fetch('/api/rag/chat', {
             method: 'POST',
@@ -6299,10 +6302,52 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             if (!staleChatSwitch) addAssistantMessage('Error: ' + data.error);
             return;
           }
-          var aiResponse = data.message || 'No response received.';
+          await renderChatReplies(data, staleChatSwitch);
+
+          // Later steps of a multi-step message: one request each, in order.
+          var nextSteps = Array.isArray(data.next_steps) ? data.next_steps.slice() : [];
+          var stepTotal = (data.step && data.step.total) || (nextSteps.length + 1);
+          var stepNumber = 2;
+          while (nextSteps.length && currentChatId === requestChatId) {
+            var stepText = String(nextSteps.shift() || '').trim();
+            if (!stepText) continue;
+            if (typeof updateTypingIndicatorText === 'function') {
+              updateTypingIndicatorText('Step ' + stepNumber + ' of ' + stepTotal + ': ' + stepText.slice(0, 80));
+            }
+            const stepController = new AbortController();
+            const stepTimeoutId = setTimeout(() => stepController.abort(), 310000);
+            const stepResponse = await fetch('/api/rag/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                message: stepText,
+                thread_id: window.currentRAGThreadId || null,
+                conversation_id: window.currentRAGConversationId || null,
+                chat_step: { n: stepNumber, total: stepTotal }
+              }),
+              signal: stepController.signal
+            });
+            clearTimeout(stepTimeoutId);
+            const stepData = await stepResponse.json().catch(function() { return {}; });
+            if (!stepResponse.ok || stepData.error) {
+              addAssistantMessage('Error: Step ' + stepNumber + ' ("' + escapeHtml(stepText) + '") could not run: '
+                + escapeHtml(stepData.error || 'please send it again.'));
+              break;
+            }
+            await renderChatReplies(stepData, currentChatId !== requestChatId);
+            stepNumber += 1;
+          }
+
+          async function renderChatReplies(data, staleChatSwitch) {
+          var replies = (Array.isArray(data.steps) && data.steps.length)
+            ? data.steps
+            : [{ message: data.message, turn_status: data.turn_status, lesson_finalized: data.lesson_finalized }];
           if (staleChatSwitch) {
             // Still record it against the chat it actually belongs to, just not on screen.
-            appendMessageToChat(requestChatId, 'assistant', aiResponse);
+            replies.forEach(function (r) {
+              appendMessageToChat(requestChatId, 'assistant', r.message || 'No response received.');
+            });
             return;
           }
           if (data.thread_id) {
@@ -6313,15 +6358,18 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             window.currentRAGConversationId = data.conversation_id;
             try { localStorage.setItem('teacher_currentRAGConversationId', data.conversation_id); } catch (e) {}
           }
+          for (var ri = 0; ri < replies.length; ri++) {
+          var reply = replies[ri] || {};
+          var aiResponse = reply.message || 'No response received.';
           // Keep currentLessonMarkdown in sync with the actual AI lesson (so Save stores the real lesson, not
           // the template). Always sync on any active RAG thread turn - a length/shape heuristic here
           // previously skipped short but legitimate lesson edits (e.g. "I've added that equation"),
           // so Save could persist a stale prior turn instead of the teacher's most recent change.
-          const isNonDraftReply = data.turn_status && (
-            data.turn_status === 'error' ||
-            data.turn_status === 'clarification' ||
-            data.turn_status === 'combined' ||
-            data.turn_status === 'notice'
+          const isNonDraftReply = reply.turn_status && (
+            reply.turn_status === 'error' ||
+            reply.turn_status === 'clarification' ||
+            reply.turn_status === 'combined' ||
+            reply.turn_status === 'notice'
           );
           if (!isNonDraftReply) {
           if (window.currentRAGThreadId && aiResponse) {
@@ -6332,7 +6380,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             ? TeacherChatFormatter.formatChatResponse(aiResponse) : escapeHtml(aiResponse);
           addAssistantMessage(formatted);
           await refreshSaveLessonAvailability();
-          if (data.lesson_finalized) {
+          if (reply.lesson_finalized) {
             // "save this lesson" only finalizes the draft on the server. Put it in
             // My Lessons now, so the teacher is not left with a chat that says it is saved
             // while My Lessons has nothing. The Save button stays available if this fails.
@@ -6343,6 +6391,8 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             updateLessonSaveFlowStrip(2);
           } else if (window._lessonSaveFlowStep === 1 && window.currentRAGThreadId) {
             updateLessonSaveFlowStrip(1);
+          }
+          }
           }
         } catch (e) {
           if (currentChatId === requestChatId) {

@@ -157,6 +157,10 @@ class TurnRequest:
     # The evidence gathered before the first model call of this turn. The model's later passes
     # (after tool calls) and the quality gate need it too; it is too large for the checkpoint.
     prefetch_blob: Optional[str] = None
+    # Multi-step messages ("summarize page 5 and make a lesson from it"): this turn answers only
+    # `step_text`; `pending_steps` are the later steps, each run afterwards as its own turn.
+    step_text: Optional[str] = None
+    pending_steps: list = field(default_factory=list)
 
 
 _TURN_REQUEST: "contextvars.ContextVar[Optional[TurnRequest]]" = contextvars.ContextVar(
