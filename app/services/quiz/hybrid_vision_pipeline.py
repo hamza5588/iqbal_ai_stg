@@ -93,8 +93,10 @@ VISION_MODEL = os.getenv("OPENAI_VISION_MODEL") or os.getenv(
 )
 
 
-def resolve_vision_provider() -> str:
-    """openai (default) or groq."""
+def resolve_vision_provider(override: Optional[str] = None) -> str:
+    """openai (default) or groq. ``override`` lets another reader (RAG ingest) pick its own."""
+    if override and override.strip():
+        return override.strip().lower()
     return (os.getenv("QUIZ_VISION_PROVIDER") or "openai").strip().lower() or "openai"
 
 
@@ -136,9 +138,9 @@ def _require_groq_api_key() -> str:
     )
 
 
-def resolve_vision_model() -> str:
+def resolve_vision_model(provider: Optional[str] = None) -> str:
     """Prefer provider-specific env, then admin default, else built-in."""
-    if resolve_vision_provider() == "openai":
+    if resolve_vision_provider(provider) == "openai":
         env_model = (os.getenv("OPENAI_VISION_MODEL") or "").strip()
         if env_model:
             return env_model
@@ -683,13 +685,14 @@ def render_pdf_pages(
 # 5. VISION MODEL (OpenAI default; Groq/Qwen optional)
 # ============================================================
 
-def create_vision_llm():
+def create_vision_llm(provider: Optional[str] = None):
     """
     Vision LLM for hybrid text+image analysis.
-    Default: OpenAI (gpt-4o). Set QUIZ_VISION_PROVIDER=groq for Qwen on Groq.
+    Default: OpenAI (gpt-4o). Set QUIZ_VISION_PROVIDER=groq for Qwen on Groq;
+    ``provider`` overrides that setting for one caller.
     """
-    provider = resolve_vision_provider()
-    model = resolve_vision_model()
+    provider = resolve_vision_provider(provider)
+    model = resolve_vision_model(provider)
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 

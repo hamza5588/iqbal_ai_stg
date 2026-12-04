@@ -2493,6 +2493,46 @@ def _sanitize_pdf_text(text: str) -> str:
 _SCAN_TEXT_LAYER_KEY = "_scan_text_layer"
 
 
+def _read_scanned_formulas_with_vision(pdf_path: str, docs: list, send_progress, thread_id: str) -> int:
+    """OCR garbles formulas on scanned pages (fractions, subscripts, H2SO4 -> "H:SO,"). Pages
+    whose OCR text holds formulas are read again from the image by the vision model; a page
+    keeps its OCR text when that fails. Returns how many pages were replaced. Never raises
+    and never reports a failure to the user (backend log only)."""
+    try:
+        from app.utils.pdf_hybrid_text import scanned_formula_page_texts
+
+        ocr_texts = {}
+        position = {}
+        for pos, doc in enumerate(docs):
+            meta = doc.metadata if isinstance(doc.metadata, dict) else {}
+            if not meta.get("ocr") or not doc.page_content:
+                continue
+            page_idx = meta.get("page", pos)
+            if not isinstance(page_idx, int):
+                page_idx = pos
+            ocr_texts[page_idx] = doc.page_content
+            position[page_idx] = pos
+        if not ocr_texts:
+            return 0
+
+        def _progress(done: int, total: int) -> None:
+            send_progress("ocr", 30, f"Reading formulas on scanned pages ({done}/{total})...")
+
+        better = scanned_formula_page_texts(pdf_path, ocr_texts, progress=_progress)
+        for page_idx, text in better.items():
+            doc = docs[position[page_idx]]
+            doc.page_content = _sanitize_pdf_text(text)
+            doc.metadata["ocr_vision"] = True
+        if better:
+            logger.info(
+                "RAG ingest: %d scanned formula page(s) read with vision (thread %s)", len(better), thread_id
+            )
+        return len(better)
+    except Exception as exc:  # noqa: BLE001 - OCR text stays
+        logger.warning("Scanned formula vision skipped (thread %s): %s", thread_id, exc)
+        return 0
+
+
 def _restore_unread_scan_pages(docs: list) -> int:
     """Pages cleared as searchable scans that OCR did not fill (page cap, OCR missing or failed)
     get the scan's own text layer back. Live: a 520-page book with a 300-page OCR cap left 220
@@ -2886,6 +2926,7 @@ def ingest_pdf(
                     "RAG ingest: OCR text used for %d of %d page(s) (thread %s)",
                     ocr_pages_filled, len(docs), thread_id_str,
                 )
+                _read_scanned_formulas_with_vision(temp_path, docs, _send_progress, thread_id_str)
 
         restored_scan_pages = _restore_unread_scan_pages(docs)
         if restored_scan_pages:
