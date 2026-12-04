@@ -6311,9 +6311,10 @@ Last Updated: ${new Date().toLocaleDateString()}`;
           while (nextSteps.length && currentChatId === requestChatId) {
             var stepText = String(nextSteps.shift() || '').trim();
             if (!stepText) continue;
-            if (typeof updateTypingIndicatorText === 'function') {
-              updateTypingIndicatorText('Step ' + stepNumber + ' of ' + stepTotal + ': ' + stepText.slice(0, 80));
-            }
+            // The previous step's reply removed the "thinking" bubble: show it again, labelled.
+            window._chatStepLabel = 'Step ' + stepNumber + ' of ' + stepTotal;
+            showTypingIndicator();
+            updateTypingIndicatorText(stepText.slice(0, 80));
             const stepController = new AbortController();
             const stepTimeoutId = setTimeout(() => stepController.abort(), 310000);
             const stepResponse = await fetch('/api/rag/chat', {
@@ -6402,6 +6403,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
               : 'Error: ' + (e.message || 'Network error. Please try again.'));
           }
         } finally {
+          window._chatStepLabel = null;
           window.teacherChatRequestInFlight = false;
           updateSendButton();
           stopChatProgressPolling();
@@ -7162,7 +7164,10 @@ To continue your learning journey:
       // instead of a static spinner.
       function updateTypingIndicatorText(message) {
         const el = document.getElementById('typing-indicator-text');
-        if (el && message) el.textContent = message;
+        // During a multi-step message keep "Step 2 of 3" in front: progress polling rewrites
+        // this text every few seconds and would otherwise hide which step is running.
+        const label = window._chatStepLabel ? window._chatStepLabel + ' — ' : '';
+        if (el && message) el.textContent = label + message;
       }
 
       let _chatProgressPollTimer = null;
