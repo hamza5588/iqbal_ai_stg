@@ -1681,6 +1681,9 @@ def _practice_weak_areas(student_id: int, diag_id: Optional[int]) -> List[dict]:
     """
     from app.services.lms import subtopic_mastery_service
 
+    from app.services.lms.learning_path_service import _domain_id_for_subtopic
+    from app.services.lms.topic_resolver import domain_match_key
+
     live = [dict(w) for w in get_weak_topics(student_id) if w.get("topic_id")]
     weak_subs = subtopic_mastery_service.get_weak_subtopics(student_id)
     tracked_domains = subtopic_mastery_service.domains_with_subtopic_data(student_id)
@@ -1704,6 +1707,15 @@ def _practice_weak_areas(student_id: int, diag_id: Optional[int]) -> List[dict]:
                     ai_by_topic.setdefault(int(area["topic_id"]), area)
 
     areas: Dict[int, dict] = {}
+    domain_rows = {
+        int(w["topic_id"]): {"topic_name": w.get("topic_name"), "score_percent": w.get("score_percent")}
+        for w in live
+    }
+    preferred_by_key: Dict[str, int] = {}
+    for tid, row in domain_rows.items():
+        key = domain_match_key(row.get("topic_name") or "")
+        if key:
+            preferred_by_key[key] = tid
     for w in live:
         tid = int(w["topic_id"])
         ai = ai_by_topic.get(tid) or {}
@@ -1714,14 +1726,16 @@ def _practice_weak_areas(student_id: int, diag_id: Optional[int]) -> List[dict]:
             "question_ids": ai.get("question_ids") or [],
         }
     for sub in weak_subs:
-        tid = int(sub.get("domain_topic_id") or 0)
+        tid = _domain_id_for_subtopic(sub, preferred_by_key=preferred_by_key, domain_rows=domain_rows)
         if not tid:
             continue
         area = areas.setdefault(
             tid,
             {
                 "topic_id": tid,
-                "topic_name": sub.get("domain_name") or "Practice area",
+                "topic_name": (domain_rows.get(tid) or {}).get("topic_name")
+                or sub.get("domain_name")
+                or "Practice area",
                 # Domain itself is not weak: size the queue from its weakest subtopic.
                 "score_percent": sub.get("score_percent", 0),
                 "question_ids": (ai_by_topic.get(tid) or {}).get("question_ids") or [],

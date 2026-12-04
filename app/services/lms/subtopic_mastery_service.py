@@ -175,7 +175,13 @@ def backfill_incorrect_answers(student_id: int) -> int:
 
 
 def _diagnostic_domain_hints(attempt_id: int) -> Dict[int, int]:
-    """question_id -> Domain topic id from the same AI grouping Domain scores use."""
+    """question_id -> Domain topic id from the same AI grouping Domain scores use.
+
+    Prefer the analysis ``topic_id`` already used for Domain mastery. Re-resolving
+    every name with ``get_or_create_topic_from_pdf_label`` minted/joined duplicate
+    Domains (e.g. "… Numbers Numbers") so Learning Path cards and subtopic scores
+    disagreed about which Domain a question belonged to.
+    """
     try:
         from app.services.lms.topic_resolver import get_or_create_topic_from_pdf_label
         from app.services.lms.weakness_analyzer import analyze_diagnostic_attempt
@@ -188,9 +194,9 @@ def _diagnostic_domain_hints(attempt_id: int) -> Dict[int, int]:
     for area in analysis.get("all_topics") or []:
         tid = area.get("topic_id")
         name = (area.get("topic_name") or "").strip()
-        if name:
+        if not tid and name:
             topic = get_or_create_topic_from_pdf_label(name)
-            tid = topic.id if topic else tid
+            tid = topic.id if topic else None
         if not tid:
             continue
         for qid in area.get("question_ids") or []:

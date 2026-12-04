@@ -116,6 +116,22 @@ def slugify_label(label: str) -> str:
     return slug[:240]
 
 
+def domain_match_key(name: str) -> str:
+    """Stable key so duplicate Domain rows still join (Learning Path / subtopic mastery).
+
+    Staging bug: Domain scores used topic 119 "Classification of Real Numbers" while
+    subtopic scores used topic 76 "Classification of Real Numbers Numbers". Stripping a
+    trailing echoed unit word ("numbers") collapses both to the same key.
+    """
+    key = _normalize(name)
+    while key.endswith(" numbers"):
+        stem = key[: -len(" numbers")].strip()
+        if not stem:
+            break
+        key = stem
+    return key
+
+
 def get_or_create_topic_from_pdf_label(label: str, subject: str = PDF_TOPIC_SUBJECT) -> Optional[Topic]:
     """Create or reuse a topic named after the teacher's PDF section heading."""
     clean = (label or "").strip()
@@ -125,8 +141,14 @@ def get_or_create_topic_from_pdf_label(label: str, subject: str = PDF_TOPIC_SUBJ
     db = get_db()
     topics = db.query(Topic).filter(Topic.subject == subject, Topic.is_active.is_(True)).all()
     normalized = _normalize(clean)
+    want_key = domain_match_key(clean)
     for topic in topics:
         if _normalize(topic.name) == normalized:
+            return topic
+    # Prefer an existing Domain that is the same label without a duplicated unit suffix
+    # (or vice versa) instead of minting "… Numbers Numbers".
+    for topic in topics:
+        if domain_match_key(topic.name) == want_key:
             return topic
 
     similar = _find_similar_topic(topics, clean)

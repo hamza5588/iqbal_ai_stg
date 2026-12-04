@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from app.models.database_models import Lesson as DBLesson
 from app.models.lms_models import Assessment, LearningPath, LearningPathItem, StudentProfile
@@ -249,6 +249,26 @@ def _path_to_dict(path: LearningPath, student_id: Optional[int] = None) -> dict:
     }
 
 
+def _domain_id_for_subtopic(
+    sub: dict,
+    *,
+    preferred_by_key: Dict[str, int],
+    domain_rows: Dict[int, dict],
+) -> Optional[int]:
+    """Attach a weak Subtopic to the Domain id Domain mastery / Learning Path cards use."""
+    from app.services.lms.topic_resolver import domain_match_key
+
+    tid = int(sub.get("domain_topic_id") or 0)
+    if tid and tid in domain_rows:
+        return tid
+    name = (sub.get("domain_name") or (domain_rows.get(tid) or {}).get("topic_name") or "").strip()
+    if name:
+        alias = preferred_by_key.get(domain_match_key(name))
+        if alias:
+            return alias
+    return tid or None
+
+
 def weak_area_breakdown(student_id: int) -> List[dict]:
     """Live Domain -> weak Subtopic view with the recommended activity for each.
 
@@ -257,6 +277,7 @@ def weak_area_breakdown(student_id: int) -> List[dict]:
     """
     try:
         from app.services.lms import guided_practice_service, performance_service, subtopic_mastery_service
+        from app.services.lms.topic_resolver import domain_match_key
 
         domain_rows = {int(r["topic_id"]): r for r in performance_service.get_student_mastery(student_id)}
         weak_domains = {int(r["topic_id"]) for r in performance_service.get_weak_topics_for_student(student_id)
@@ -270,6 +291,14 @@ def weak_area_breakdown(student_id: int) -> List[dict]:
         )
     except Exception:  # noqa: BLE001 - the breakdown is additive; never break the path
         return []
+
+    # Prefer the Domain ids already on the student's mastery cards when a subtopic
+    # score was stored under a duplicate / echoed-name Domain row.
+    preferred_by_key: Dict[str, int] = {}
+    for tid, row in domain_rows.items():
+        key = domain_match_key(row.get("topic_name") or "")
+        if key and (key not in preferred_by_key or tid in weak_domains):
+            preferred_by_key[key] = tid
 
     out: dict[int, dict] = {}
 
@@ -287,12 +316,12 @@ def weak_area_breakdown(student_id: int) -> List[dict]:
         )
 
     for sub in weak_subs:
-        tid = int(sub.get("domain_topic_id") or 0)
+        tid = _domain_id_for_subtopic(sub, preferred_by_key=preferred_by_key, domain_rows=domain_rows)
         if not tid:
             continue
         available = guided_practice_service._practice_available_count(
             int(bank_counts.get(sub["subtopic_id"], 0)),
-            int(domain_bank_counts.get(tid, 0)),
+            int(domain_bank_counts.get(int(sub.get("domain_topic_id") or tid), 0)),
         )
         domain_entry(tid, sub.get("domain_name"))["subtopics"].append(
             {
@@ -310,6 +339,8 @@ def weak_area_breakdown(student_id: int) -> List[dict]:
         entry = domain_entry(tid, None)
         if not entry["subtopics"]:
             entry["scope_level"] = "domain"  # no printed-Topic evidence for this Domain
+        else:
+            entry["scope_level"] = "subtopic"
     return sorted(out.values(), key=lambda d: (d["domain_score_percent"] is None, d["domain_score_percent"] or 0))
 
 
