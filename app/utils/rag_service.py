@@ -5970,8 +5970,10 @@ class RouterOutput(BaseModel):
     topic: Optional[str] = Field(default=None, description="The named topic when target=topic.")
     page_start: Optional[int] = Field(default=None, description="First page when target=pages.")
     page_end: Optional[int] = Field(default=None, description="Last page when target=pages.")
-    referenced_answers: List[int] = Field(
-        default_factory=list, description="A-numbers of earlier answers the message refers to.",
+    # Optional (null allowed): Groq validates the tool call against this schema, and gpt-oss
+    # sends null when nothing is referenced; a required array failed the whole router (staging).
+    referenced_answers: Optional[List[int]] = Field(
+        default=None, description="A-numbers of earlier answers the message refers to.",
     )
     referenced_lesson: Optional[str] = Field(
         default=None, description="L-id of the lesson the message refers to, e.g. L2.",
