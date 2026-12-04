@@ -130,6 +130,7 @@ def main():
         expect(teacher.locator("#tdSbaTitle")).to_have_text("E2E Supply Chain Case Study", timeout=20000)
         teacher.fill("#sbaTopic", "Bullwhip effect, coordination and information sharing")
         teacher.fill("#sbaCount", "4")
+        teacher.click("#tdSbaMore > summary")  # objectives live under "More options"
         teacher.fill("#sbaObjectives", "Explain the bullwhip effect and its causes\nRecommend coordination and information-sharing remedies")
         teacher.click("#tdSbaSave")
         teacher.wait_for_timeout(1200)
@@ -140,9 +141,9 @@ def main():
 
         for doc_type, fname in [("learning", "learning_supply_chain.pdf"), ("sample_questions", "sample_questions.pdf"),
                                 ("reference_answers", "reference_answers.pdf")]:
+            # Picking a file uploads it immediately (no separate upload button).
             teacher.set_input_files(f"#sbaFile_{doc_type}", os.path.join(FIX, fname))
-            teacher.click(f"[data-upload='{doc_type}']")
-            teacher.wait_for_timeout(1500)
+            teacher.wait_for_timeout(2500)
 
         def docs_ready():
             s, d = api(teacher, "get", f"/assessments/{aid}")
