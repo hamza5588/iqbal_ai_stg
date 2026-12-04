@@ -651,3 +651,17 @@ table.td-data tr.td-expanded > td { background: #f5f9ff; }
 /* lmsShowToast() (lms-core.js) also calls the page showToast(); keep only the page toast so
    success messages don't show twice (same fix as the student dashboard). */
 .td-body .lms-toast { display: none !important; }
+
+/* Classes: edit / delete a class */
+.td-icon-btn { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--td-line); background: #fff; color: var(--td-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; transition: color .15s, border-color .15s, background .15s; }
+.td-icon-btn:hover { color: var(--td-blue-700); border-color: var(--td-blue-500); background: var(--td-blue-50); }
+.td-icon-btn:focus-visible { outline: 2px solid var(--td-blue-600); outline-offset: 2px; }
+.td-icon-btn-danger:hover { color: var(--td-red); border-color: #fecaca; background: var(--td-red-bg); }
+.td-class-head .td-side-meta { gap: 8px; }
+.td-class-card.td-class-editing { border-left-color: var(--td-amber); }
+.td-class-edit { padding: 18px 20px; }
+.td-class-edit-head { display: flex; align-items: center; gap: 12px; }
+.td-class-edit-head h3 { margin: 0; font-size: 17px; color: var(--td-blue-900); }
+.td-form-grid.td-class-edit-grid { grid-template-columns: 1.4fr 1fr; }
+.td-class-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.td-class-edit .td-field input, .td-class-edit .td-field select, .td-class-edit .td-field textarea { box-sizing: border-box; width: 100%; }

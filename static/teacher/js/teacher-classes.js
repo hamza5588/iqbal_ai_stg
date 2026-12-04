@@ -117,6 +117,7 @@
       var ic = CLASS_ICONS[c.id % CLASS_ICONS.length];
       var open = state.expandedId === c.id;
       var count = c.student_count != null ? c.student_count : 0;
+      if (state.editingId === c.id) return editCardHtml(c, ic);
       return '<div class="td-class-card" data-class-id="' + c.id + '">' +
         '<div class="td-class-head" onclick="tdClasses.toggle(' + c.id + ')" role="button" aria-expanded="' + open + '">' +
           '<div class="td-avatar-sm" style="background:' + ic[1] + ';color:' + ic[2] + ';"><i class="fas ' + ic[0] + '"></i></div>' +
@@ -129,6 +130,8 @@
             (c.description ? '<p class="td-desc" style="margin:8px 0 0;">' + U.esc(c.description) + '</p>' : '') +
           '</div>' +
           '<div class="td-side-meta">' +
+            '<button type="button" class="td-icon-btn" title="Edit class" aria-label="Edit class ' + U.esc(c.name) + '" data-testid="class-edit" onclick="event.stopPropagation(); tdClasses.startEdit(' + c.id + ')"><i class="fas fa-pen"></i></button>' +
+            '<button type="button" class="td-icon-btn td-icon-btn-danger" title="Delete class" aria-label="Delete class ' + U.esc(c.name) + '" data-testid="class-delete" onclick="event.stopPropagation(); tdClasses.removeClass(' + c.id + ')"><i class="fas fa-trash-can"></i></button>' +
             '<button type="button" class="td-btn td-btn-green td-btn-sm" onclick="event.stopPropagation(); tdClasses.toggle(' + c.id + ', true)">Manage</button>' +
             '<span class="td-chev" style="transform:rotate(' + (open ? 180 : 0) + 'deg);"><i class="fas fa-chevron-down"></i></span>' +
           '</div>' +
@@ -137,6 +140,79 @@
       '</div>';
     }).join('');
     if (state.expandedId != null) renderDetail();
+  }
+
+  /* ── Edit / delete a class (PUT / DELETE /api/lms/classes/:id; delete archives, data is kept) ── */
+  function editCardHtml(c, ic) {
+    var grades = state.gradeOptions.map(function (g) {
+      var allowed = !state.teachingGrades.length || state.teachingGrades.indexOf(g.value) >= 0 || String(g.value) === String(c.grade_level);
+      return '<option value="' + U.esc(g.value) + '"' + (String(g.value) === String(c.grade_level) ? ' selected' : '') + (allowed ? '' : ' disabled') + '>' + U.esc(g.label) + '</option>';
+    }).join('');
+    return '<div class="td-class-card td-class-editing" data-class-id="' + c.id + '">' +
+      '<form class="td-class-edit" onsubmit="tdClasses.saveEdit(event, ' + c.id + ')">' +
+        '<div class="td-class-edit-head"><div class="td-avatar-sm" style="background:' + ic[1] + ';color:' + ic[2] + ';"><i class="fas fa-pen"></i></div><h3>Edit class</h3></div>' +
+        '<div class="td-form-grid td-class-edit-grid">' +
+          '<div class="td-field"><label for="tdEditClassName">Class name <span class="req">*</span></label><input id="tdEditClassName" maxlength="120" required value="' + U.esc(c.name) + '"></div>' +
+          '<div class="td-field"><label for="tdEditClassGrade">Grade <span class="req">*</span></label><select id="tdEditClassGrade" required>' + grades + '</select></div>' +
+          '<div class="td-field full"><label for="tdEditClassDesc">Description <span class="opt">(optional)</span></label><textarea id="tdEditClassDesc" rows="2" maxlength="500">' + U.esc(c.description || '') + '</textarea></div>' +
+        '</div>' +
+        '<div class="td-field-error" id="tdEditClassErr" hidden></div>' +
+        '<div class="td-class-edit-actions">' +
+          '<button type="button" class="td-btn td-btn-outline td-btn-sm" onclick="tdClasses.cancelEdit()">Cancel</button>' +
+          '<button type="submit" class="td-btn td-btn-primary td-btn-sm" id="tdEditClassSave"><i class="fas fa-check"></i> Save changes</button>' +
+        '</div>' +
+      '</form></div>';
+  }
+
+  function startEdit(classId) {
+    state.editingId = classId;
+    render();
+    var n = $('tdEditClassName');
+    if (n) { n.focus(); n.select(); }
+  }
+  function cancelEdit() { state.editingId = null; render(); }
+
+  async function saveEdit(e, classId) {
+    e.preventDefault();
+    var name = ($('tdEditClassName').value || '').trim();
+    var grade = $('tdEditClassGrade').value;
+    var desc = ($('tdEditClassDesc').value || '').trim();
+    var err = $('tdEditClassErr');
+    var btn = $('tdEditClassSave');
+    if (!name) { err.textContent = 'Class name is required.'; err.hidden = false; return; }
+    var c = state.classes.find(function (x) { return x.id === classId; }) || {};
+    var body = { name: name, description: desc };
+    if (grade && String(grade) !== String(c.grade_level)) body.grade_level = grade;
+    btn.disabled = true;
+    try {
+      await lmsApi('/api/lms/classes/' + classId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      state.editingId = null;
+      U.toast('Class updated');
+      await load();
+    } catch (ex) {
+      err.textContent = ex.message || 'Could not save the class.';
+      err.hidden = false;
+      btn.disabled = false;
+    }
+  }
+
+  async function removeClass(classId) {
+    var c = state.classes.find(function (x) { return x.id === classId; });
+    if (!c) return;
+    var n = c.student_count || 0;
+    var msg = 'Delete "' + c.name + '"?\n\n' +
+      (n ? 'Its ' + n + ' student' + (n === 1 ? '' : 's') + ' will no longer see this class. ' : '') +
+      'Quiz results and progress are kept, but the class disappears from your list and students can no longer join with its code.';
+    if (!confirm(msg)) return;
+    try {
+      await lmsApi('/api/lms/classes/' + classId, { method: 'DELETE' });
+      if (state.expandedId === classId) { state.expandedId = null; destroyCharts(); }
+      if (state.editingId === classId) state.editingId = null;
+      U.toast('Class deleted');
+      await load();
+    } catch (ex) {
+      U.toast(ex.message || 'Could not delete the class.', 'error');
+    }
   }
 
   function detailShell() {
@@ -684,6 +760,7 @@
     decideRetake: decideRetake,
     load: load, render: render, toggle: toggle, setTab: setTab,
     addStudents: addStudents, removeStudent: removeStudent, openPanel: openPanel,
+    startEdit: startEdit, cancelEdit: cancelEdit, saveEdit: saveEdit, removeClass: removeClass,
     openCreate: openCreate, closeCreate: closeCreate, submitCreate: submitCreate,
     saveTeachingGrades: saveTeachingGrades,
     _state: state

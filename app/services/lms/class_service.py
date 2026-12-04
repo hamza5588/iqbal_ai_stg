@@ -465,6 +465,9 @@ def update_class(
     db = get_db()
     school_class = get_class_by_id(class_id)
     if name is not None:
+        name = name.strip()
+        if not name:
+            raise LMSValidationError("Class name cannot be empty")
         school_class.name = name
     if description is not None:
         school_class.description = description
