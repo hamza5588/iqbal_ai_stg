@@ -576,3 +576,51 @@ def test_step_list_parsing():
     assert parse('```json\n["a", "b"]\n```') == ["a", "b"]
     assert parse("[]") == []
     assert parse("no list here") is None and parse("") is None
+
+
+def test_reply_is_not_the_lesson():
+    lesson = "# Lesson\n" + "body " * 200
+    assert rag_service._reply_is_not_the_lesson("The lesson has been created and saved.", lesson)
+    assert rag_service._reply_is_not_the_lesson("", lesson)
+    assert not rag_service._reply_is_not_the_lesson(lesson, lesson)
+    assert not rag_service._reply_is_not_the_lesson("short", "")
+
+
+def test_a_confirmation_after_a_saved_lesson_shows_the_lesson_and_skips_the_gate(db, monkeypatch):
+    """Staging UI test: 'lesson on pages 2 to 3' was saved, but the chat showed only
+    'The lesson ... has been created and saved', and the gate rewrote unsaved lessons."""
+    saved = "# Lesson: Pages 2-3\n\n## Objectives\n" + "Use logarithm laws (Source: p. 2). " * 40
+    _update(saved)
+    call = {"name": "update_lesson_tool", "args": {"full_lesson_text": saved}, "id": "u1", "type": "tool_call"}
+    messages = [
+        HumanMessage(content="lesson on pages 2 to 3", id="h1"),
+        AIMessage(content="", tool_calls=[call], id="a1"),
+        ToolMessage(content=json.dumps({"success": True, "reason": "Lesson draft updated."}),
+                    tool_call_id="u1", name="update_lesson_tool", id="t1"),
+    ]
+    router = rag_service.RouterOutput(intent="lesson_generation", target="pages", page_start=2, page_end=3)
+    llm = _LessonLlm("The lesson covering pages 2-3 has been created and saved.")
+    gate_calls = []
+    monkeypatch.setattr(
+        rag_service, "_answer_quality_gate_eval_and_maybe_regenerate",
+        lambda **kwargs: gate_calls.append(1) or (kwargs["response_content"], kwargs["response"]),
+    )
+    result, _ = _drive_chat_node(monkeypatch, router, messages, llm, has_document=True)
+    assert result["messages"][-1].content == saved.strip()
+    assert gate_calls == []
+
+
+def test_save_request_names_the_active_lesson(db, monkeypatch):
+    token = begin_turn_request("id:setup-save", THREAD)
+    try:
+        _update("# Second lesson\nbody")          # an edit of the bootstrapped lesson
+    finally:
+        end_turn_request(token)
+    ws = chat_workspace.load_for_thread(THREAD)
+    active = chat_workspace.active_lesson(ws)
+    messages = [HumanMessage(content="save this lesson", id="h-save")]
+    llm = _LessonLlm("Saved.")
+    _drive_chat_node(monkeypatch, rag_service.RouterOutput(intent="lesson_save"), messages, llm)
+    system = llm.seen[0][0].content
+    assert f"Save request: the lesson to save is {active['id']}" in system
+    assert "do not ask which lesson" in system

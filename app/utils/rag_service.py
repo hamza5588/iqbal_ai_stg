@@ -8262,6 +8262,15 @@ def _lesson_stored_this_turn(
     return (meta.get("last_lesson_text") or "").strip()
 
 
+def _reply_is_not_the_lesson(reply: str, lesson: str) -> bool:
+    """True when a lesson turn's closing reply is only a note about the lesson, not the lesson."""
+    reply = (reply or "").strip()
+    lesson = (lesson or "").strip()
+    if not lesson:
+        return False
+    return len(reply) < 0.5 * len(lesson)
+
+
 def _chat_handle_lesson_state_and_persistence(
     *,
     response: AIMessage,
@@ -8746,21 +8755,31 @@ def _chat_invoke_llm_with_retry(
                     pass
                 _mark_step("extract_response")
 
-                if isinstance(response, AIMessage) and not (response_content or "").strip():
+                stored_lesson = ""
+                if isinstance(response, AIMessage) and not getattr(response, "tool_calls", None):
                     stored_lesson = _lesson_stored_this_turn(conversation_messages, thread_id_str, router_intent)
-                    if stored_lesson:
-                        # The lesson was stored by update_lesson_tool this turn but the model's
-                        # closing message came back blank: show the stored lesson, not an error.
+                if isinstance(response, AIMessage) and not (response_content or "").strip() and not stored_lesson:
+                    _note_failure("empty_reply")
+                    call_failed = True
+                    break
+                if stored_lesson:
+                    # update_lesson_tool saved a lesson this turn. The reply must be that lesson:
+                    # the model often closes with only "the lesson has been created" (or nothing),
+                    # and a quality-gate rewrite would show text that was never saved (staging UI
+                    # test: 4 rewrites, 130 s, and the chat showed a different lesson than My
+                    # Lessons; one rewrite failed on Groq and the turn ended "not changed").
+                    if _reply_is_not_the_lesson(response_content, stored_lesson):
+                        logger.info(
+                            "chat: lesson stored this turn; showing it instead of a %d-char reply",
+                            len(response_content or ""),
+                        )
                         response_content = stored_lesson
                         try:
                             response.content = response_content
                         except Exception:
                             response = AIMessage(content=response_content)
-                        _mark_step("empty_reply_used_stored_lesson")
-                    else:
-                        _note_failure("empty_reply")
-                        call_failed = True
-                        break
+                        _mark_step("reply_used_stored_lesson")
+                    run_quality = False
 
                 if (
                     run_quality
@@ -10407,6 +10426,7 @@ def chat_node(state: ChatState, config=None):
             ),
         )
 
+    save_note = ""
     if ws_state is not None and is_fresh_classification and isinstance(turn_ctx, dict):
         reply_language = getattr(router_output, "reply_language", None)
         if reply_language is None and _looks_roman_urdu(last_human_text):
@@ -10435,6 +10455,16 @@ def chat_node(state: ChatState, config=None):
             and (ws_state.get("ws") or {}).get("lessons")
         ):
             _ws.activate_lesson_for_thread(thread_id_str, getattr(router_output, "referenced_lesson", None))
+            if intent == "lesson_save":
+                # "save this lesson" means the active lesson. Live (staging UI test) the model
+                # asked "which lesson?" and even offered a lesson that had failed to build.
+                active = _ws.active_lesson(_ws.load_for_thread(thread_id_str, sync=False))
+                if active is not None:
+                    save_note = (
+                        f"\nSave request: the lesson to save is {active['id']} \"{active.get('title') or ''}\" "
+                        "(now the active lesson). Save it with finalize_lesson_tool now; do not ask "
+                        "which lesson."
+                    )
 
         # Undo / redo a lesson change: a version switch, done by code.
         version_action = getattr(router_output, "lesson_version_action", None)
@@ -10478,7 +10508,7 @@ def chat_node(state: ChatState, config=None):
         skip_query_expansion=skip_query_expansion,
         skip_mandatory_prefetch=bool((turn_ctx or {}).get("skip_prefetch")),
         ws_plan=ws_plan,
-        workspace_card=(ws_state or {}).get("card") or "",
+        workspace_card=((ws_state or {}).get("card") or "") + save_note,
     )
     if ws_plan is not None and isinstance(turn_ctx, dict) and router_output.intent == "lesson_generation":
         # The lesson's material is gathered: keep only the tools it may still need and few
