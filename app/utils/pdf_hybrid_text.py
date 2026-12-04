@@ -463,7 +463,7 @@ def ocr_text_has_formulas(text: str) -> bool:
     if not text:
         return False
     hits = len(_OCR_MATH_SIGN_RE.findall(text)) + 2 * len(_OCR_CHEM_RE.findall(text))
-    min_hits = int(os.getenv("RAG_SCAN_VISION_MIN_MATH_SIGNS", "6"))
+    min_hits = int(os.getenv("RAG_SCAN_VISION_MIN_MATH_SIGNS", "5"))
     return hits >= min_hits
 
 
