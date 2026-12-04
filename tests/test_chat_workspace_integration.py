@@ -1,0 +1,421 @@
+"""
+Chat workspace wired into rag_service: lesson writes, undo, round caps, the router's new
+fields, the quality-gate empty-regeneration fix and the chat-lock renewal fix.
+
+Uses an in-memory SQLite database (only rag_threads and rag_chat_workspaces).
+"""
+import json
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+rag_service = pytest.importorskip("app.utils.rag_service")
+
+from app.models.database_models import Base, RAGChatWorkspace, RAGThread  # noqa: E402
+from app.utils import chat_lock, chat_workspace  # noqa: E402
+from app.utils.chat_turn import begin_turn_request, current_turn_request, end_turn_request  # noqa: E402
+
+THREAD = "user_1_conv_1_ws_test"
+OLD_LESSON = "# Quadratic Equations\n\nObjectives: solve ax^2+bx+c=0."
+NEW_LESSON = "# Nature of the Roots\n\nThe discriminant decides the roots."
+
+
+@pytest.fixture
+def db(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[RAGThread.__table__, RAGChatWorkspace.__table__])
+    session = sessionmaker(bind=engine)()
+    monkeypatch.setattr("app.utils.db.get_db", lambda: session)
+    monkeypatch.setattr(rag_service, "get_db", lambda: session)
+    monkeypatch.setattr(rag_service, "_thread_access_denied", lambda thread_id: None)
+    monkeypatch.setattr(rag_service, "_sync_saved_lesson_row", lambda thread_id, content: None)
+    session.add(RAGThread(
+        user_id=1, thread_id=THREAD, name="t", last_lesson_text=OLD_LESSON,
+        lesson_title="Quadratic Equations", lesson_finalized=True,
+    ))
+    session.commit()
+    yield session
+    session.close()
+
+
+@pytest.fixture
+def turn():
+    token = begin_turn_request("id:turn-1", THREAD)
+    yield current_turn_request(THREAD)
+    end_turn_request(token)
+
+
+def _thread(db):
+    return db.query(RAGThread).filter_by(thread_id=THREAD).first()
+
+
+def _update(text):
+    return json.loads(rag_service.update_lesson_tool.invoke({"full_lesson_text": text, "thread_id": THREAD}))
+
+
+def test_new_lesson_turn_opens_a_new_lesson_and_keeps_the_old_one(db, turn, monkeypatch):
+    def _never(*a, **k):
+        raise AssertionError("coverage check must not run for a new lesson")
+
+    monkeypatch.setattr(rag_service, "_lesson_update_still_covers_previous", _never)
+    turn.lesson_mode = "new"
+    turn.lesson_source = {"type": "prior_answer", "answers": [2]}
+
+    result = _update(NEW_LESSON)
+    assert result["success"] is True
+    row = _thread(db)
+    assert row.last_lesson_text == NEW_LESSON
+    assert row.lesson_finalized is False          # a new lesson is a draft
+    assert row.lesson_title == "Nature of the Roots"
+
+    ws = chat_workspace.load_for_thread(THREAD)
+    assert [l["id"] for l in ws["lessons"]] == ["L1", "L2"]
+    assert ws["active"] == "L2"
+    assert chat_workspace.lesson_text(ws["lessons"][0]) == OLD_LESSON
+    assert ws["lessons"][0]["status"] == "saved"
+    assert ws["lessons"][1]["source"] == {"type": "prior_answer", "answers": [2]}
+
+    # A second write in the same turn edits the new lesson instead of opening a third.
+    assert _update(NEW_LESSON + "\n\nExample 1.")["success"] is True
+    ws = chat_workspace.load_for_thread(THREAD)
+    assert len(ws["lessons"]) == 2 and len(ws["lessons"][1]["versions"]) == 2
+
+
+def test_edit_turn_adds_a_version_to_the_active_lesson(db, turn):
+    assert _update(OLD_LESSON + "\n\nExample: x^2-4=0.")["success"] is True
+    ws = chat_workspace.load_for_thread(THREAD)
+    assert len(ws["lessons"]) == 1
+    assert len(ws["lessons"][0]["versions"]) == 2
+
+
+def test_without_a_chat_request_the_old_behaviour_is_kept(db):
+    assert _update(OLD_LESSON + "\n\nMore.")["success"] is True
+    assert db.query(RAGChatWorkspace).count() == 0
+
+
+def test_undo_and_activate_mirror_into_the_thread(db, turn):
+    _update(OLD_LESSON + "\n\nv2")
+    lesson, outcome = chat_workspace.step_version_for_thread(THREAD, None, -1)
+    assert outcome == "ok"
+    assert _thread(db).last_lesson_text == OLD_LESSON
+
+    turn.lesson_mode = "new"
+    turn.lesson_new_written = False
+    _update(NEW_LESSON)
+    assert _thread(db).last_lesson_text == NEW_LESSON
+    lesson = chat_workspace.activate_lesson_for_thread(THREAD, "the quadratic lesson")
+    assert lesson["id"] == "L1"
+    row = _thread(db)
+    assert row.last_lesson_text == OLD_LESSON and row.lesson_finalized is True
+
+
+def test_finalize_marks_the_workspace_lesson_saved(db, turn, monkeypatch):
+    turn.lesson_mode = "new"
+    _update(NEW_LESSON)
+    monkeypatch.setattr(rag_service, "_check_if_content_is_lesson", lambda *a, **k: True)
+
+    def _persist(thread_id, content):
+        row = _thread(db)
+        row.lesson_finalized = True
+        db.commit()
+        return True
+
+    monkeypatch.setattr(rag_service, "_persist_finalized_lesson_static", _persist)
+    result = json.loads(rag_service.finalize_lesson_tool.invoke({"thread_id": THREAD}))
+    assert result["success"] is True
+    ws = chat_workspace.load_for_thread(THREAD)
+    assert chat_workspace.active_lesson(ws)["status"] == "saved"
+
+
+def test_lesson_tool_round_cap(monkeypatch):
+    monkeypatch.setenv("RAG_LESSON_MAX_TOOL_ROUNDS_PER_TURN", "15")
+    assert rag_service._lesson_tool_round_cap(None, closed=False) == 15
+    assert rag_service._lesson_tool_round_cap({"target": "topic"}, closed=False) == 5
+    assert rag_service._lesson_tool_round_cap({"target": "pages"}, closed=True) == 2
+    assert rag_service._lesson_tool_round_cap({"closed": True}, closed=False) == 2
+
+
+def test_tool_router_respects_the_plan_cap():
+    calls = [{"name": "rag_tool", "args": {"query": "q"}, "id": f"c{n}"} for n in range(3)]
+    messages = [HumanMessage(content="lesson from it", id="h1")]
+    for call in calls[:2]:
+        messages += [AIMessage(content="", tool_calls=[call]), ToolMessage(content="x", tool_call_id=call["id"])]
+    messages.append(AIMessage(content="", tool_calls=[calls[2]]))
+    state = {"messages": messages, "router_intent": "lesson_generation", "turn_ctx": {"ws_plan": {"max_tool_rounds": 2}}}
+    assert rag_service._tool_router(state) == "end"
+    state["turn_ctx"] = {"ws_plan": {"max_tool_rounds": 5}}
+    assert rag_service._tool_router(state) == "tools"
+
+
+def test_lesson_plan_defaults_from_older_router_fields():
+    router = rag_service.RouterOutput(intent="lesson_generation", requested_pages=[7, 5])
+    plan = rag_service._workspace_lesson_plan(router, "lesson on pages 5 to 7")
+    assert plan["target"] == "pages" and (plan["page_start"], plan["page_end"]) == (5, 7)
+    router = rag_service.RouterOutput(intent="lesson_generation", whole_document_request=True)
+    assert rag_service._workspace_lesson_plan(router, "x")["target"] == "whole_document"
+    router = rag_service.RouterOutput(
+        intent="lesson_generation", target="prior_answer", referenced_answers=[6],
+        standalone_request="create a lesson from answer A6",
+    )
+    plan = rag_service._workspace_lesson_plan(router, "create the lessom from it")
+    assert plan["answers"] == [6] and plan["request"] == "create a lesson from answer A6"
+
+
+def test_router_verdict_sanitising():
+    verdict = rag_service.RouterOutput(
+        intent="lesson_generation", target="pages", page_start=30, page_end=20,
+        referenced_answers=[0, 3, 5000],
+    )
+    clean = rag_service._sanitize_workspace_fields(verdict, has_document=True)
+    assert (clean.page_start, clean.page_end) == (30, 30)
+    assert clean.referenced_answers == [3]
+    no_pages = rag_service.RouterOutput(intent="lesson_generation", target="pages")
+    assert rag_service._sanitize_workspace_fields(no_pages, has_document=True).target == "document"
+    no_doc = rag_service.RouterOutput(intent="lesson_generation", target="whole_document")
+    assert rag_service._sanitize_workspace_fields(no_doc, has_document=False).target is None
+
+
+def test_router_prompt_formats_with_and_without_a_card():
+    base = dict(conversation_context="c", current_message="m", has_document=True,
+                pending_question="", user_reply="m")
+    without = rag_service._ROUTER_PROMPT.format(workspace_section="", **base)
+    assert "CHAT WORKSPACE" not in without
+    card = 'Lessons: L1 "Quadratic {x}" (version 1 of 1, draft) <- active'
+    with_card = rag_service._ROUTER_PROMPT.format(
+        workspace_section=rag_service._router_workspace_section(card), **base
+    )
+    assert "CHAT WORKSPACE" in with_card and "L1" in with_card
+    assert "create the lessom from it" in with_card   # the worked example from the live bug
+
+
+def test_lesson_stored_this_turn(db):
+    turn_messages = [
+        HumanMessage(content="make lesson", id="h"),
+        AIMessage(content="", tool_calls=[{"name": "update_lesson_tool", "args": {}, "id": "u1"}]),
+        ToolMessage(content=json.dumps({"success": True}), tool_call_id="u1", name="update_lesson_tool"),
+    ]
+    assert rag_service._lesson_stored_this_turn(turn_messages, THREAD, "lesson_generation") == OLD_LESSON
+    assert rag_service._lesson_stored_this_turn(turn_messages, THREAD, "document_qa") == ""
+    assert rag_service._lesson_stored_this_turn(turn_messages[:1], THREAD, "lesson_generation") == ""
+
+
+class _LessonLlm:
+    """Stands in for the chat model: records what it was given and writes a lesson."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.bound_tools = None
+        self.seen = []
+
+    def bind_tools(self, tools):
+        self.bound_tools = sorted(getattr(t, "name", str(t)) for t in tools)
+        return self
+
+    def bind(self, **kwargs):
+        return self
+
+    def with_structured_output(self, schema):
+        return self
+
+    def invoke(self, messages, config=None, **kwargs):
+        self.seen.append(list(messages))
+        return AIMessage(content=self.reply)
+
+
+def _drive_chat_node(monkeypatch, router_output, messages, llm, *, has_document=False):
+    monkeypatch.setattr(rag_service, "thread_has_document", lambda thread_id: has_document)
+    monkeypatch.setattr(rag_service, "_get_user_id_for_thread", lambda thread_id: 1)
+    monkeypatch.setattr(rag_service, "_chat_get_active_llm_provider", lambda: "openai")
+    monkeypatch.setattr(rag_service, "_get_rag_prompt", lambda user_id, thread_id: None)
+    monkeypatch.setattr(rag_service, "_answer_quality_gate_enabled", lambda: False)
+    monkeypatch.setattr(rag_service, "_record_router_telemetry", lambda **kwargs: None)
+    monkeypatch.setattr(
+        rag_service, "_chat_init_llms_for_turn",
+        lambda **kwargs: rag_service._ChatLlmBundle(llm, llm, llm, None),
+    )
+    monkeypatch.setattr(
+        rag_service, "_classify_turn_intent_traced",
+        lambda **kwargs: rag_service._RouterClassification(router_output, False, None),
+    )
+    token = begin_turn_request("id:" + messages[-1].id, THREAD)
+    try:
+        result = rag_service.chat_node(
+            {"messages": messages}, config={"configurable": {"thread_id": THREAD}},
+        )
+        request = current_turn_request(THREAD)
+        return result, request
+    finally:
+        end_turn_request(token)
+
+
+FORMULAS_ANSWER = (
+    "Key formulas in the document:\n1. Quadratic formula x = (-b ± √(b²-4ac))/2a (Source: p. 5)\n"
+    "2. Discriminant D = b² - 4ac (Source: p. 6)\nThese are the most cited formulas."
+)
+LESSON_FROM_ANSWER = "# Lesson: Key Formulas\n\n## Objectives\nUse the quadratic formula.\n\n## Examples\n..."
+
+
+def test_chat_node_builds_a_lesson_from_the_answer_it_refers_to(db, monkeypatch):
+    messages = [
+        HumanMessage(content="show me the equations in the pdf", id="h1"),
+        AIMessage(content=FORMULAS_ANSWER, id="a1"),
+        HumanMessage(content="create the lessom from it", id="h2"),
+    ]
+    router = rag_service.RouterOutput(
+        intent="lesson_generation", target="prior_answer", referenced_answers=[1],
+        standalone_request="create a lesson from answer A1 (key formulas in the document)",
+    )
+    llm = _LessonLlm(LESSON_FROM_ANSWER)
+    result, request = _drive_chat_node(monkeypatch, router, messages, llm)
+
+    system = llm.seen[0][0].content
+    assert "Source for this lesson: earlier answer(s) in this chat" in system
+    assert "Quadratic formula" in system
+    assert "## Chat workspace" in system and 'A1 "show me the equations in the pdf"' in system
+    # Closed evidence: only the tools a lesson from an answer still needs, and few rounds.
+    assert llm.bound_tools == ["get_page_tool", "update_lesson_tool"]
+    plan = result["turn_ctx"]["ws_plan"]
+    assert plan["closed"] is True and plan["max_tool_rounds"] == 2 and plan["target"] == "prior_answer"
+    assert request.lesson_mode == "new" and request.prefetch_blob
+
+    # The lesson was stored as a NEW lesson (L2); the earlier lesson (L1) is kept.
+    assert result["messages"][-1].content == LESSON_FROM_ANSWER
+    ws = chat_workspace.load_for_thread(THREAD)
+    assert [l["id"] for l in ws["lessons"]] == ["L1", "L2"] and ws["active"] == "L2"
+    assert ws["lessons"][1]["source"] == {"type": "prior_answer", "answers": [1]}
+    assert _thread(db).last_lesson_text == LESSON_FROM_ANSWER
+
+
+def test_chat_node_asks_what_to_build_from_when_the_request_names_nothing(db, monkeypatch):
+    messages = [HumanMessage(content="make a lesson", id="h1")]
+    router = rag_service.RouterOutput(intent="lesson_generation", target="unclear", reply_language="english")
+    llm = _LessonLlm("should not be called")
+    result, _ = _drive_chat_node(monkeypatch, router, messages, llm)
+    assert llm.seen == []
+    reply = result["messages"][-1].content
+    assert "What should it be built from?" in reply and "overview lesson" in reply
+
+
+def test_chat_node_undo_restores_the_previous_version(db, monkeypatch):
+    token = begin_turn_request("id:setup", THREAD)
+    try:
+        _update(OLD_LESSON + "\n\nExtra section.")
+    finally:
+        end_turn_request(token)
+    messages = [HumanMessage(content="undo that change", id="h9")]
+    router = rag_service.RouterOutput(
+        intent="lesson_modification", referenced_lesson="L1", lesson_version_action="undo",
+    )
+    llm = _LessonLlm("should not be called")
+    result, _ = _drive_chat_node(monkeypatch, router, messages, llm)
+    assert llm.seen == []
+    assert "back to version 1 of 2" in result["messages"][-1].content
+    assert _thread(db).last_lesson_text == OLD_LESSON
+
+
+def test_chat_node_question_about_a_lesson_switches_to_it_and_does_not_edit(db, monkeypatch):
+    token = begin_turn_request("id:setup2", THREAD)
+    try:
+        current_turn_request(THREAD).lesson_mode = "new"
+        _update(NEW_LESSON)
+    finally:
+        end_turn_request(token)
+    messages = [HumanMessage(content="in the quadratic lesson what is the objective?", id="h7")]
+    router = rag_service.RouterOutput(intent="lesson_qa", referenced_lesson="L1")
+    llm = _LessonLlm("The objective is to solve ax^2+bx+c=0.")
+    result, _ = _drive_chat_node(monkeypatch, router, messages, llm)
+    system = llm.seen[0][0].content
+    assert "Specialist handoff: question about a lesson" in system
+    assert "Objectives: solve ax^2+bx+c=0." in system      # L1's text, not the active L2
+    assert "update_lesson_tool" not in (llm.bound_tools or [])
+    assert _thread(db).last_lesson_text == OLD_LESSON         # L1 is now the active lesson
+    ws = chat_workspace.load_for_thread(THREAD)
+    assert all(len(l["versions"]) == 1 for l in ws["lessons"])
+
+
+def test_follow_up_on_an_older_answer_uses_that_answer(db, monkeypatch):
+    monkeypatch.setattr(rag_service, "_document_identity_block", lambda *a, **k: "")
+    messages = [
+        HumanMessage(content="what is a quadratic equation", id="h1"),
+        AIMessage(content="FIRST ANSWER: ax^2+bx+c=0 (Source: p. 3)", id="a1"),
+        HumanMessage(content="what is the discriminant", id="h2"),
+        AIMessage(content="SECOND ANSWER: D = b^2-4ac (Source: p. 6)", id="a2"),
+        HumanMessage(content="explain your first answer more", id="h3"),
+    ]
+    router = rag_service.RouterOutput(intent="own_answer_followup", referenced_answers=[1])
+    llm = _LessonLlm("It is a polynomial of degree two.")
+    _drive_chat_node(monkeypatch, router, messages, llm, has_document=True)
+    system = llm.seen[0][0].content
+    block = system.split("## Your own previous answer", 1)[1]
+    assert "FIRST ANSWER" in block.split("Answer the user's follow-up", 1)[0]
+    assert "SECOND ANSWER" not in block.split("Answer the user's follow-up", 1)[0]
+
+
+class _Verdict:
+    def __init__(self, passed):
+        self.passed = passed
+        self.is_underspecified_clarification = False
+        self.reasoning = "ungrounded"
+        self.feedback_for_regeneration = "fix it"
+
+
+class _GateLlm:
+    def __init__(self, verdicts, regens):
+        self.verdicts, self.regens, self.regen_calls = list(verdicts), list(regens), 0
+
+    def with_structured_output(self, _schema):
+        outer = self
+
+        class _Eval:
+            def invoke(self, prompt, config=None):
+                return outer.verdicts.pop(0)
+
+        return _Eval()
+
+    def invoke(self, messages, config=None):
+        self.regen_calls += 1
+        return AIMessage(content=self.regens.pop(0))
+
+
+def test_quality_gate_never_replaces_a_draft_with_an_empty_regeneration(monkeypatch):
+    monkeypatch.setattr(rag_service, "_answer_quality_gate_enabled", lambda: True)
+    monkeypatch.setattr(rag_service, "_context_budget_v2", lambda: False)
+    llm = _GateLlm(verdicts=[_Verdict(False)] * 4, regens=["", "late"])
+    content, response = rag_service._answer_quality_gate_eval_and_maybe_regenerate(
+        user_llm=llm, system_message=SystemMessage(content="sys"), conversation_messages=[],
+        response=AIMessage(content="# Lesson draft\nreal content"), response_content="# Lesson draft\nreal content",
+        last_user_msg_text="create a lesson", prefetch_evidence_for_eval="evidence",
+        has_document=True, is_lesson_creation_turn=True, router_intent="lesson_generation",
+        meta_conversation_active=False, user_id=None, provider="openai", config=None,
+        max_input_tokens=100000, short_mode_active=False, token_pressure_active=False,
+        _mark_step=lambda label: None,
+    )
+    assert content == "# Lesson draft\nreal content"
+    assert response.content == content
+    assert llm.regen_calls == 1          # stopped at the first empty regeneration
+
+
+def test_chat_lock_token_is_not_thread_local(monkeypatch):
+    seen = {}
+
+    class _Lock:
+        def acquire(self, blocking=True):
+            return True
+
+        def extend(self, *a, **k):
+            return True
+
+        def release(self):
+            return None
+
+    class _Client:
+        def lock(self, name, **kwargs):
+            seen.update(kwargs)
+            return _Lock()
+
+    monkeypatch.setattr(chat_lock, "_get_redis_client", lambda: _Client())
+    handle = chat_lock.acquire_chat_lock("k", timeout_seconds=1)
+    chat_lock.release_chat_lock(handle)
+    assert seen.get("thread_local") is False

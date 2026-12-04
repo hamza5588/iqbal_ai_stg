@@ -2238,6 +2238,41 @@ def get_finalized_lesson_route(thread_id):
         return jsonify({'error': f'Failed to get finalized lesson: {str(e)}'}), 500
 
 
+@bp.route('/thread/<thread_id>/workspace', methods=['GET'])
+@login_required
+def get_chat_workspace_route(thread_id):
+    """
+    The lessons this chat has made (L1, L2, ...), each with its versions, and which one is
+    active. Read-only; lesson text is returned for the current version of each lesson only.
+    """
+    try:
+        if 'user_id' not in session:
+            return jsonify({'error': 'Not authenticated'}), 401
+        if not _validate_thread_id(thread_id, session['user_id']):
+            return jsonify({'error': 'Access denied. You can only access your own threads.'}), 403
+
+        from app.utils import chat_workspace
+
+        ws = chat_workspace.load_for_thread(thread_id)
+        lessons = [
+            {
+                'id': lesson['id'],
+                'title': lesson['title'],
+                'status': lesson['status'],
+                'source': lesson.get('source'),
+                'version': lesson['head'] + 1,
+                'versions': len(lesson['versions']),
+                'created_at': lesson.get('created_at'),
+                'text': chat_workspace.lesson_text(lesson),
+            }
+            for lesson in ws.get('lessons') or []
+        ]
+        return jsonify({'success': True, 'active': ws.get('active'), 'lessons': lessons})
+    except Exception as e:
+        logger.error(f"Error getting chat workspace: {str(e)}")
+        return jsonify({'error': 'Failed to get chat workspace'}), 500
+
+
 @bp.route('/thread/<thread_id>/finalized-lesson', methods=['PUT'])
 @login_required
 def put_finalized_lesson_route(thread_id):

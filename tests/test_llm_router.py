@@ -97,6 +97,10 @@ class TestRouterOutputSchema:
             "intent", "requested_brevity", "meta_conversation_scope",
             "meta_conversation_n", "whole_document_request", "reply_language", "requested_pages",
             "resolved_request", "reasoning",
+            # Chat workspace (app/utils/chat_workspace.py): what the message refers to.
+            "target", "topic", "page_start", "page_end", "referenced_answers",
+            "referenced_lesson", "lesson_version_action", "standalone_request",
+            "lesson_requirements",
         }
 
 

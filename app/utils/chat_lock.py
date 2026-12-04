@@ -126,7 +126,7 @@ class _RenewedRedisLock:
             try:
                 self._lock.extend(lease, replace_ttl=True)
             except Exception as exc:  # lock lost or Redis hiccup: stop renewing
-                logger.debug("Chat lock: renew stopped: %s", exc)
+                logger.warning("Chat lock: renew stopped, the lock will lapse: %s", exc)
                 return
 
     def release(self) -> None:
@@ -144,10 +144,15 @@ def acquire_chat_lock(key: str, timeout_seconds: float) -> Optional[Any]:
     client = _get_redis_client()
     if client is not None:
         lease = min(_LOCK_LEASE_SECONDS, _LOCK_AUTO_EXPIRE_SECONDS)
+        # thread_local=False: the lease is renewed from a background thread. With redis-py's
+        # default (thread-local token) that thread holds no token, every extend() failed, and
+        # a turn longer than the lease lost its lock - a second message could then run on the
+        # same chat at once, and the release logged a misleading "turn exceeded 600s".
         lock = client.lock(
             f"chat_lock:{key}",
             timeout=lease,
             blocking_timeout=timeout_seconds,
+            thread_local=False,
         )
         try:
             if lock.acquire(blocking=True):
@@ -177,6 +182,9 @@ def release_chat_lock(handle: Any) -> None:
     except LockNotOwnedError:
         # Our own auto-expire TTL fired before we got here (turn ran longer than
         # _LOCK_AUTO_EXPIRE_SECONDS) - the lock is already gone/reassigned, nothing to do.
-        logger.warning("Chat lock: release attempted after auto-expiry (turn exceeded %ss)", _LOCK_AUTO_EXPIRE_SECONDS)
+        logger.warning(
+            "Chat lock: release attempted after the lock lapsed (lease %ss not renewed, or the "
+            "turn ran past the %ss cap)", _LOCK_LEASE_SECONDS, _LOCK_AUTO_EXPIRE_SECONDS,
+        )
     except Exception as exc:
         logger.debug("Chat lock: release failed (non-fatal): %s", exc)

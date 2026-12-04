@@ -149,6 +149,14 @@ class TurnRequest:
     # The routing verdict that goes with `cached_state`, so a retry doesn't route (or claim a
     # one-time general-knowledge consent) a second time.
     cached_router: Optional[dict] = None
+    # Chat workspace (app/utils/chat_workspace.py). lesson_mode "new": this turn makes a new
+    # lesson, so the first lesson write opens a new lesson instead of editing the active one.
+    lesson_mode: Optional[str] = None
+    lesson_source: Optional[dict] = None
+    lesson_new_written: bool = False
+    # The evidence gathered before the first model call of this turn. The model's later passes
+    # (after tool calls) and the quality gate need it too; it is too large for the checkpoint.
+    prefetch_blob: Optional[str] = None
 
 
 _TURN_REQUEST: "contextvars.ContextVar[Optional[TurnRequest]]" = contextvars.ContextVar(
@@ -163,6 +171,14 @@ def begin_turn_request(turn_id: str, thread_id: str) -> contextvars.Token:
 def get_turn_request(turn_id: str, thread_id: Optional[str]) -> Optional[TurnRequest]:
     request = _TURN_REQUEST.get()
     if request is None or request.turn_id != turn_id or request.thread_id != str(thread_id):
+        return None
+    return request
+
+
+def current_turn_request(thread_id: Optional[str]) -> Optional[TurnRequest]:
+    """This request's turn data when it belongs to `thread_id` (tools know only the thread)."""
+    request = _TURN_REQUEST.get()
+    if request is None or thread_id is None or request.thread_id != str(thread_id):
         return None
     return request
 

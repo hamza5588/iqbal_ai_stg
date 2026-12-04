@@ -101,3 +101,6 @@ _qa_audit_tmp/dil_saathi_class_mapping.json
 adaptive-*.log
 !tests/test_dil_feedback_20261117.py
 !tests/test_ai_guided_practice.py
+!tests/test_chat_workspace.py
+!tests/test_lesson_sources.py
+!tests/test_chat_workspace_integration.py
