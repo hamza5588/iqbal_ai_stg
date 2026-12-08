@@ -4754,7 +4754,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
                   <div class="flex gap-2">
                     <input type="text" 
                            id="shareLink" 
-                           value="https://iqbalai.com/lesson/${lesson.id}"
+                           value="https://modern-edge.iqbalai.com/lesson/${lesson.id}"
                            readonly
                            class="flex-1 px-3 py-2 border border-gray-300 rounded-lg bg-gray-50">
                     <button onclick="copyShareLink()" 
