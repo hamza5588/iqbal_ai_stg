@@ -1,0 +1,448 @@
+version: "3.9"
+
+services:
+
+  # ----------------------------
+  # NGINX DIRECT PUBLIC
+  # Domain modern-edge.iqbalai.com points directly to this server IP (69.87.219.72)
+  # ----------------------------
+  nginx:
+    build:
+      context: .
+      dockerfile: Dockerfile.nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./static:/app/static
+      # NGINX_CONF lets the server boot HTTP-only (deploy/nginx.modern-edge.bootstrap.conf) until the SSL cert exists
+      - ./${NGINX_CONF:-nginx.conf}:/etc/nginx/nginx.conf
+      - ./certbot/www:/var/www/certbot:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      flask_app1:
+        condition: service_healthy
+    networks:
+      - app_network
+    restart: unless-stopped
+
+  # ----------------------------
+  # POSTGRES DATABASE
+  # ----------------------------
+  postgres:
+    image: postgres:17
+    restart: always
+    environment:
+      POSTGRES_USER: myuser
+      POSTGRES_PASSWORD: mypassword
+      POSTGRES_DB: mydatabase
+    volumes:
+      - postgres_data_prod_live:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U myuser -d mydatabase"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app_network
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 4G
+
+  # ----------------------------
+  # MILVUS
+  # ----------------------------
+  milvus:
+    image: milvusdb/milvus:v2.4.0
+    command: ["milvus", "run", "standalone"]
+    restart: always
+    volumes:
+      - milvus_data_prod_live:/var/lib/milvus
+    environment:
+      ETCD_USE_EMBED: "true"
+      COMMON_STORAGETYPE: local
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9091/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - app_network
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 6G
+
+  # ----------------------------
+  # REDIS
+  # ----------------------------
+  redis:
+    image: redis:7-alpine
+    restart: always
+    volumes:
+      - redis_data_prod_live:/data
+    command: redis-server --appendonly yes --maxmemory 2gb --maxmemory-policy allkeys-lru
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------
+  # PRIMARY FLASK APP
+  # ----------------------------
+  flask_app1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    expose:
+      - "5000"
+    environment:
+      - FLASK_APP=run.py
+      - FLASK_ENV=production
+      - FLASK_DEBUG=0
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - OPENBLAS_NUM_THREADS=2
+      - OMP_NUM_THREADS=2
+      - MKL_NUM_THREADS=2
+      - RAYON_NUM_THREADS=2
+      - TOKENIZERS_PARALLELISM=false
+      - TQDM_DISABLE=1
+      - DB_MODE=primary
+      - INSTANCE_ROLE=primary
+      - SERVER_URL=${SERVER_URL:-https://modern-edge.iqbalai.com}
+      - ENV=production
+
+      # PostgreSQL
+      - DATABASE_URL=postgresql://myuser:mypassword@postgres:5432/mydatabase
+
+      # APIs
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - LLAMA_CLOUD_API_KEY=${LLAMA_CLOUD_API_KEY}
+      - QUIZ_LLAMAPARSE=${QUIZ_LLAMAPARSE:-1}
+      - NOMIC_API_KEY=${NOMIC_API_KEY}
+
+      # vLLM API
+      - VLLM_API_BASE=http://69.28.92.113:8000/v1
+      - VLLM_MODEL=Qwen/Qwen2.5-14B-Instruct
+      - VLLM_TIMEOUT=600
+
+      # RAG settings
+      - RAG_RESPONSE_MAX_TOKENS=${RAG_RESPONSE_MAX_TOKENS:-25000}
+      - RAG_MODERATE_RESPONSE_MAX_CHARS=${RAG_MODERATE_RESPONSE_MAX_CHARS:-25000}
+      - RAG_LESSON_MODERATE_RESPONSE_MAX_CHARS=${RAG_LESSON_MODERATE_RESPONSE_MAX_CHARS:-25000}
+      - RAG_MAX_TOOL_ROUNDS_PER_TURN=${RAG_MAX_TOOL_ROUNDS_PER_TURN:-15}
+      - RAG_LESSON_MAX_TOOL_ROUNDS_PER_TURN=${RAG_LESSON_MAX_TOOL_ROUNDS_PER_TURN:-15}
+      - RAG_GRAPH_RECURSION_LIMIT=${RAG_GRAPH_RECURSION_LIMIT:-48}
+      - GROQ_REASONING_EFFORT=${GROQ_REASONING_EFFORT:-default}
+      - GROQ_REASONING_FORMAT=${GROQ_REASONING_FORMAT:-hidden}
+      - USE_HYBRID_RAG=${USE_HYBRID_RAG:-true}
+      - RAG_MAX_L2_DISTANCE=${RAG_MAX_L2_DISTANCE:-1.25}
+      - RAG_MANDATORY_PREFETCH=${RAG_MANDATORY_PREFETCH:-true}
+
+      # Celery
+      - USE_CELERY_FOR_INGESTION=true
+      - RAG_OCR_LANG=eng+urd
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      # Milvus
+      - MILVUS_HOST=milvus
+      - MILVUS_PORT=19530
+      - EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2
+      - EMBEDDING_DIM=384
+      - RAG_HEADINGS_QUEUE=headings
+
+    volumes:
+      - .:/app
+      - ./tmp:/app/tmp
+      - shared_tmp:/tmp/iqbalai_uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 20G
+        reservations:
+          cpus: "2"
+          memory: 12G
+    networks:
+      - app_network
+    restart: unless-stopped
+
+  # ----------------------------
+  # CELERY WORKER DEFAULT
+  # ----------------------------
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - FLASK_APP=run.py
+      - FLASK_ENV=production
+      - FLASK_DEBUG=0
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - TOKENIZERS_PARALLELISM=false
+      - TQDM_DISABLE=1
+      - ENV=production
+
+      - DATABASE_URL=postgresql://myuser:mypassword@postgres:5432/mydatabase
+
+      - USE_CELERY_FOR_INGESTION=true
+      - RAG_OCR_LANG=eng+urd
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - LLAMA_CLOUD_API_KEY=${LLAMA_CLOUD_API_KEY}
+      - QUIZ_LLAMAPARSE=${QUIZ_LLAMAPARSE:-1}
+      - NOMIC_API_KEY=${NOMIC_API_KEY}
+
+      - VLLM_API_BASE=http://69.28.92.113:8000/v1
+      - VLLM_MODEL=Qwen/Qwen2.5-14B-Instruct
+      - VLLM_TIMEOUT=600
+
+      - MILVUS_HOST=milvus
+      - MILVUS_PORT=19530
+      - EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2
+      - EMBEDDING_DIM=384
+
+    volumes:
+      - .:/app
+      - ./tmp:/app/tmp
+      - shared_tmp:/tmp/iqbalai_uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    command: celery -A app.celery_worker_entry.celery worker -Q default --loglevel=info --concurrency=4
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 16G
+        reservations:
+          cpus: "2"
+          memory: 8G
+    networks:
+      - app_network
+    restart: unless-stopped
+
+  # ----------------------------
+  # CELERY INGEST WORKER
+  # ----------------------------
+  celery_worker_ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - FLASK_APP=run.py
+      - FLASK_ENV=production
+      - FLASK_DEBUG=0
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - TOKENIZERS_PARALLELISM=false
+      - TQDM_DISABLE=1
+      - ENV=production
+
+      - DATABASE_URL=postgresql://myuser:mypassword@postgres:5432/mydatabase
+
+      - USE_CELERY_FOR_INGESTION=true
+      - RAG_OCR_LANG=eng+urd
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - LLAMA_CLOUD_API_KEY=${LLAMA_CLOUD_API_KEY}
+      - QUIZ_LLAMAPARSE=${QUIZ_LLAMAPARSE:-1}
+      - NOMIC_API_KEY=${NOMIC_API_KEY}
+
+      - VLLM_API_BASE=http://69.28.92.113:8000/v1
+      - VLLM_MODEL=Qwen/Qwen2.5-14B-Instruct
+      - VLLM_TIMEOUT=600
+
+      - MILVUS_HOST=milvus
+      - MILVUS_PORT=19530
+      - EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2
+      - EMBEDDING_DIM=384
+      - RAG_EMBED_PARALLEL_BATCHES=1
+      - RAG_HEADINGS_QUEUE=headings
+
+    volumes:
+      - .:/app
+      - ./tmp:/app/tmp
+      - shared_tmp:/tmp/iqbalai_uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    command: celery -A app.celery_worker_entry.celery worker -Q ingest --loglevel=info --concurrency=2 --max-tasks-per-child=5
+    deploy:
+      resources:
+        limits:
+          cpus: "3"
+          memory: 10G
+        reservations:
+          cpus: "1"
+          memory: 2G
+    networks:
+      - app_network
+    restart: unless-stopped
+
+
+  # Dedicated large-document worker: one fresh process per PDF.
+  celery_worker_large:
+    image: modern_edge-celery_worker
+    environment:
+      - FLASK_APP=run.py
+      - FLASK_ENV=production
+      - FLASK_DEBUG=0
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - TOKENIZERS_PARALLELISM=false
+      - TQDM_DISABLE=1
+      - ENV=production
+
+      - DATABASE_URL=postgresql://myuser:mypassword@postgres:5432/mydatabase
+
+      - USE_CELERY_FOR_INGESTION=true
+      - RAG_OCR_LANG=eng+urd
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - LLAMA_CLOUD_API_KEY=${LLAMA_CLOUD_API_KEY}
+      - QUIZ_LLAMAPARSE=${QUIZ_LLAMAPARSE:-1}
+      - NOMIC_API_KEY=${NOMIC_API_KEY}
+
+      - VLLM_API_BASE=http://69.28.92.113:8000/v1
+      - VLLM_MODEL=Qwen/Qwen2.5-14B-Instruct
+      - VLLM_TIMEOUT=600
+
+      - MILVUS_HOST=milvus
+      - MILVUS_PORT=19530
+      - EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2
+      - EMBEDDING_DIM=384
+      - RAG_EMBED_PARALLEL_BATCHES=1
+      - RAG_HEADINGS_QUEUE=headings
+
+    volumes:
+      - .:/app
+      - ./tmp:/app/tmp
+      - shared_tmp:/tmp/iqbalai_uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    command: celery -A app.celery_worker_entry.celery worker -Q ingest_large --loglevel=info --concurrency=1 --max-tasks-per-child=1
+    deploy:
+      resources:
+        limits:
+          cpus: "4"  # 104 has 6; Modern Edge host has 4 cores
+          memory: 16G
+        reservations:
+          cpus: "2"
+          memory: 8G
+    networks:
+      - app_network
+    restart: unless-stopped
+
+
+  # Dedicated headings consumer so topic extraction cannot starve uploads.
+  celery_worker_headings:
+    image: modern_edge-celery_worker
+    environment:
+      - FLASK_APP=run.py
+      - FLASK_ENV=production
+      - FLASK_DEBUG=0
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - TOKENIZERS_PARALLELISM=false
+      - TQDM_DISABLE=1
+      - ENV=production
+
+      - DATABASE_URL=postgresql://myuser:mypassword@postgres:5432/mydatabase
+
+      - USE_CELERY_FOR_INGESTION=true
+      - RAG_OCR_LANG=eng+urd
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - LLAMA_CLOUD_API_KEY=${LLAMA_CLOUD_API_KEY}
+      - QUIZ_LLAMAPARSE=${QUIZ_LLAMAPARSE:-1}
+      - NOMIC_API_KEY=${NOMIC_API_KEY}
+
+      - VLLM_API_BASE=http://69.28.92.113:8000/v1
+      - VLLM_MODEL=Qwen/Qwen2.5-14B-Instruct
+      - VLLM_TIMEOUT=600
+
+      - MILVUS_HOST=milvus
+      - MILVUS_PORT=19530
+      - EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2
+      - EMBEDDING_DIM=384
+      - RAG_HEADINGS_QUEUE=headings
+
+    volumes:
+      - .:/app
+      - ./tmp:/app/tmp
+      - shared_tmp:/tmp/iqbalai_uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    command: celery -A app.celery_worker_entry.celery worker -Q headings --loglevel=info --concurrency=1 --max-tasks-per-child=10
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 4G
+        reservations:
+          cpus: "0.5"
+          memory: 1G
+    networks:
+      - app_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data_prod_live:
+  redis_data_prod_live:
+  milvus_data_prod_live:
+  shared_tmp:
+
+networks:
+  app_network:
+    driver: bridge

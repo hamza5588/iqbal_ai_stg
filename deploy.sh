@@ -26,11 +26,11 @@ apt-get install -y dnsutils curl wget
 
 # Check DNS configuration
 echo -e "${GREEN}Checking DNS configuration...${NC}"
-DOMAIN_IP=$(dig +short iqbalai.com)
+DOMAIN_IP=$(dig +short modern-edge.iqbalai.com)
 SERVER_IP=$(curl -s ifconfig.me)
 
 if [ -z "$DOMAIN_IP" ]; then
-    echo -e "${RED}Error: Could not resolve iqbalai.com${NC}"
+    echo -e "${RED}Error: Could not resolve modern-edge.iqbalai.com${NC}"
     echo -e "${YELLOW}Please check your DNS configuration in your domain provider${NC}"
     exit 1
 fi
@@ -106,7 +106,7 @@ ufw allow 443
 ufw allow 22
 
 # Check if SSL certificates exist
-if [ ! -f "$SSL_DIR/iqbalai.com.crt" ] || [ ! -f "$SSL_DIR/iqbalai.com.key" ]; then
+if [ ! -f "$SSL_DIR/modern-edge.iqbalai.com.crt" ] || [ ! -f "$SSL_DIR/modern-edge.iqbalai.com.key" ]; then
     echo -e "${YELLOW}SSL certificates not found. Obtaining new certificates...${NC}"
     
     # Stop any running nginx to free port 80
@@ -128,8 +128,7 @@ if [ ! -f "$SSL_DIR/iqbalai.com.crt" ] || [ ! -f "$SSL_DIR/iqbalai.com.key" ]; t
     # Obtain SSL certificate
     echo -e "${GREEN}Attempting to obtain SSL certificate...${NC}"
     certbot certonly --standalone \
-        -d iqbalai.com \
-        -d www.iqbalai.com \
+        -d modern-edge.iqbalai.com \
         --non-interactive \
         --agree-tos \
         --email "$ADMIN_EMAIL" \
@@ -141,19 +140,19 @@ if [ ! -f "$SSL_DIR/iqbalai.com.crt" ] || [ ! -f "$SSL_DIR/iqbalai.com.key" ]; t
         echo -e "${GREEN}SSL certificates obtained successfully!${NC}"
         
         # Copy certificates to the correct location
-        cp /etc/letsencrypt/live/iqbalai.com/fullchain.pem $SSL_DIR/iqbalai.com.crt
-        cp /etc/letsencrypt/live/iqbalai.com/privkey.pem $SSL_DIR/iqbalai.com.key
+        cp /etc/letsencrypt/live/modern-edge.iqbalai.com/fullchain.pem $SSL_DIR/modern-edge.iqbalai.com.crt
+        cp /etc/letsencrypt/live/modern-edge.iqbalai.com/privkey.pem $SSL_DIR/modern-edge.iqbalai.com.key
         
         # Set proper permissions
-        chmod 600 $SSL_DIR/iqbalai.com.key
-        chmod 644 $SSL_DIR/iqbalai.com.crt
+        chmod 600 $SSL_DIR/modern-edge.iqbalai.com.key
+        chmod 644 $SSL_DIR/modern-edge.iqbalai.com.crt
     else
         echo -e "${RED}Failed to obtain SSL certificates. Please check the error message above.${NC}"
         echo -e "${YELLOW}Troubleshooting steps:${NC}"
         echo -e "1. Ensure your domain DNS A record points to: $SERVER_IP"
-        echo -e "2. Check if port 80 is accessible: nc -zv iqbalai.com 80"
+        echo -e "2. Check if port 80 is accessible: nc -zv modern-edge.iqbalai.com 80"
         echo -e "3. Verify firewall rules: sudo ufw status"
-        echo -e "4. Try running manually: sudo certbot certonly --standalone -d iqbalai.com -d www.iqbalai.com"
+        echo -e "4. Try running manually: sudo certbot certonly --standalone -d modern-edge.iqbalai.com"
         exit 1
     fi
 fi
@@ -169,8 +168,7 @@ echo -e "${GREEN}Checking container status...${NC}"
 if docker-compose ps | grep -q "Up"; then
     echo -e "${GREEN}Deployment successful! Application is running.${NC}"
     echo -e "${GREEN}You can access your application at:${NC}"
-    echo -e "${GREEN}https://iqbalai.com${NC}"
-    echo -e "${GREEN}https://www.iqbalai.com${NC}"
+    echo -e "${GREEN}https://modern-edge.iqbalai.com${NC}"
 else
     echo -e "${RED}Deployment failed. Containers are not running properly.${NC}"
     echo -e "${YELLOW}Check logs with: docker-compose logs${NC}"
