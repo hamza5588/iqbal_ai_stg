@@ -32,7 +32,7 @@ DESKTOP = Path(r"C:\Users\user\Desktop")
 QA_SHOTS = ROOT.parent / "_qa_audit_tmp" / "ui_shots"
 META_PATH = ASSET_DIR / "callouts.json"
 
-BASE_URL = os.environ.get("GUIDE_BASE_URL", "https://modern-edge.iqbalai.com").rstrip("/")
+BASE_URL = os.environ.get("GUIDE_BASE_URL", "https://modernage.iqbalai.com").rstrip("/")
 TEACHER = os.environ.get("QA_TP_TEACHER", "qa.teacher.e2e.1789501674@test.local")
 # Completed student — used only for post-diagnostic / learning-path overview
 STUDENT_DONE = os.environ.get(
