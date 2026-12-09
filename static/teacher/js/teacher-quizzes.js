@@ -4,7 +4,8 @@
    GET /api/lms/quizzes → [{id,title,status}], GET /api/lms/quizzes/:id/preview, POST /api/lms/quizzes/:id/publish. */
 (function () {
   var U = window.tdUtil;
-  var state = { quizzes: [], tab: 'all', expandedId: null, previews: {}, loaded: false };
+  // perfId: published quiz whose Performance (Quiz Analysis) panel is open; exclusive with expandedId.
+  var state = { quizzes: [], tab: 'all', expandedId: null, perfId: null, previews: {}, loaded: false };
 
   function $(id) { return document.getElementById(id); }
 
@@ -76,14 +77,20 @@
           (mins ? '<span class="td-pill"><i class="far fa-clock"></i> ' + mins + ' min</span>' : '') +
           '<div class="td-side-meta">' +
             (isPub ? '<span class="td-pill green"><i class="fas fa-check-circle"></i> Published</span>' : '<span class="td-pill orange">Draft</span>') +
+            (isPub ? '<button type="button" class="td-btn td-btn-outline-blue td-btn-sm" data-qa-perf onclick="tdQuizzes.togglePerformance(' + z.id + ')" aria-expanded="' + (state.perfId === z.id) + '"><i class="fas fa-chart-pie"></i> ' + (state.perfId === z.id ? 'Close Performance' : 'Performance') + '</button>' : '') +
             (isPub ? '<button type="button" class="td-btn td-btn-outline td-btn-sm" onclick="tdQuizzes.openAssign(' + z.id + ')"><i class="fas fa-users"></i> Assign</button>' +
               '<button type="button" class="td-btn td-btn-outline-blue td-btn-sm" onclick="tdQuizzes.toggle(' + z.id + ')" aria-expanded="' + open + '"><i class="fas fa-eye"></i> View</button>' : draftActions) +
             '<span class="td-chev" style="cursor:pointer;transform:rotate(' + (open ? 180 : 0) + 'deg);" onclick="tdQuizzes.toggle(' + z.id + ')"><i class="fas fa-chevron-down"></i></span>' +
           '</div>' +
         '</div>' +
         (open ? '<div class="td-quiz-body" id="tdQuizBody-' + z.id + '">' + previewHtml(z, prev) + '</div>' : '') +
+        (isPub && state.perfId === z.id ? '<div class="td-quiz-body" id="tdQuizPerf-' + z.id + '"></div>' : '') +
       '</div>';
     }).join('');
+    if (state.perfId != null && window.tdQuizAnalysis) {
+      var perf = $('tdQuizPerf-' + state.perfId);
+      if (perf) window.tdQuizAnalysis.mountForQuiz(perf, state.perfId);
+    }
     if (state.expandedId != null) {
       var body = $('tdQuizBody-' + state.expandedId);
       if (body && typeof window._lmsTypeset === 'function') window._lmsTypeset(body);
@@ -180,8 +187,16 @@
     }
   }
 
+  // Quizzes → Performance: whole-class Quiz Analysis (teacher-quiz-analysis.js).
+  function togglePerformance(id) {
+    state.perfId = state.perfId === id ? null : id;
+    if (state.perfId != null) state.expandedId = null;
+    render();
+  }
+
   async function toggle(id) {
     if (state.expandedId === id) { state.expandedId = null; render(); return; }
+    state.perfId = null;
     state.expandedId = id;
     render();
     if (!state.previews[id]) {
@@ -325,7 +340,8 @@
   document.addEventListener('DOMContentLoaded', wrapLegacyHooks);
 
   window.tdQuizzes = {
-    load: load, render: render, setTab: setTab, toggle: toggle, publish: publish, remove: remove,
+    load: load, render: render, setTab: setTab, toggle: toggle, togglePerformance: togglePerformance,
+    publish: publish, remove: remove,
     saveDuration: saveDuration, syncImportAll: syncImportAll,
     openCreate: openCreate, closeCreate: closeCreate, onFileChosen: onFileChosen, openAssign: openAssign,
     _state: state
