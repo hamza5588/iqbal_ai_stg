@@ -25,7 +25,7 @@
     var id = hostId(el);
     var prev = hosts[id];
     if (!prev || String(prev.classId) !== String(classId) || prev.aid !== aid) {
-      hosts[id] = { classId: classId, aid: aid, tab: (prev && prev.tab) || 'summary', openQ: {} };
+      hosts[id] = { classId: classId, aid: aid, tab: (prev && prev.tab) || 'summary', openQ: {}, openS: {} };
     }
     paint(id);
     load(id);
@@ -77,6 +77,14 @@
     paint(id);
   }
 
+  function toggleStudent(id, sid) {
+    var h = hosts[id];
+    if (!h) return;
+    h.openS = h.openS || {};
+    h.openS[sid] = !h.openS[sid];
+    paint(id);
+  }
+
   function fmtDuration(sec) {
     if (sec == null) return '—';
     var m = Math.floor(sec / 60), s = sec % 60;
@@ -117,7 +125,7 @@
       return title + '<p class="td-desc">No submissions yet (' + (o.enrolled_students || 0) +
         ' students enrolled). The analysis appears once students submit this quiz.</p>';
     }
-    var tabs = [['summary', 'Overview'], ['subtopics', 'Subtopics'], ['questions', 'Questions'], ['picture', 'Strong &amp; Weak Areas']];
+    var tabs = [['summary', 'Overview'], ['subtopics', 'Subtopics'], ['questions', 'Questions'], ['students', 'Students'], ['picture', 'Strong &amp; Weak Areas']];
     var bar = '<div class="td-qa-tabs" role="tablist">' + tabs.map(function (t) {
       return '<button type="button" role="tab" aria-selected="' + (h.tab === t[0]) + '" class="td-qa-tab' + (h.tab === t[0] ? ' active' : '') +
         '" data-qa-tab="' + t[0] + '" onclick="tdQuizAnalysis.setTab(\'' + id + '\',\'' + t[0] + '\')">' + t[1] + '</button>';
@@ -125,6 +133,7 @@
     var body;
     if (h.tab === 'subtopics') body = subtopicsHtml(d);
     else if (h.tab === 'questions') body = questionsHtml(d, id, h);
+    else if (h.tab === 'students') body = studentsHtml(d, id, h);
     else if (h.tab === 'picture') body = pictureHtml(d);
     else body = summaryHtml(d);
     return title + bar + '<div class="td-qa-body" data-qa-body="' + h.tab + '">' + body + '</div>';
@@ -208,6 +217,61 @@
         return head + '<tr class="td-qa-qdetail"><td></td><td colspan="8">' + (meta ? '<p class="td-desc">' + meta + '</p>' : '') +
           (opts || '<p class="td-desc">No options recorded.</p>') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
+  }
+
+  /* Per student: score, time, own subtopic results; click for question-by-question answers */
+  var RESULT = {
+    correct: '<span class="td-qa-res td-qa-res-c"><i class="fas fa-check"></i> Correct</span>',
+    incorrect: '<span class="td-qa-res td-qa-res-i"><i class="fas fa-xmark"></i> Incorrect</span>',
+    skipped: '<span class="td-qa-res td-qa-res-s"><i class="fas fa-minus"></i> Skipped</span>'
+  };
+
+  function studentsHtml(d, id, h) {
+    var rows = d.students || [];
+    var openS = h.openS || {};
+    var pct = function (v) { return v == null ? '—' : v + '%'; };
+    var table = '<p class="td-desc">Lowest score first. Click a student to see each answer they gave.</p>' +
+      '<div class="td-table-wrap"><table class="td-data td-qa-table"><thead><tr><th>Student</th><th>Score</th><th>Correct</th>' +
+      '<th>Time taken</th><th>Subtopics (weakest first)</th></tr></thead><tbody>' +
+      rows.map(function (s) {
+        var open = !!openS[s.student_id];
+        var chips = (s.subtopics || []).map(function (m) {
+          return '<span class="td-qa-schip td-qa-schip-' + m.band + '" title="' + U.esc(m.subtopic_name) + ': ' + m.correct + ' correct, ' +
+            m.incorrect + ' incorrect, ' + m.skipped + ' skipped">' + U.esc(m.subtopic_name) + ' <b>' + m.correct + '/' + m.responses + '</b></span>';
+        }).join('');
+        var low = s.score_percent != null && s.score_percent < ((d.thresholds || {}).weak_percent || 50);
+        var head = '<tr class="td-clickable' + (open ? ' td-expanded' : '') + '" data-qa-student="' + s.student_id + '" onclick="tdQuizAnalysis.toggleStudent(\'' + id + '\',' + s.student_id + ')">' +
+          '<td><i class="fas fa-chevron-' + (open ? 'down' : 'right') + ' td-desc"></i> <b>' + U.esc(s.username) + '</b></td>' +
+          '<td><b' + (low ? ' class="td-qa-low-score"' : '') + '>' + pct(s.score_percent) + '</b></td>' +
+          '<td>' + s.correct + ' / ' + s.total + '</td><td>' + fmtDuration(s.duration_seconds) + '</td>' +
+          '<td><div class="td-qa-schips">' + (chips || '—') + '</div></td></tr>';
+        if (!open) return head;
+        var subs = (s.subtopics || []).map(function (m) {
+          return '<div class="td-qa-area-row"><div class="td-qa-area-head"><b>' + U.esc(m.subtopic_name) + '</b>' +
+            '<b class="td-qa-area-pct">' + pct(m.percent_correct) + '</b> ' + BAND[m.band] + '</div>' + splitBar(m.correct, m.incorrect, m.skipped) +
+            '<div class="td-desc">' + m.correct + ' correct · ' + m.incorrect + ' incorrect · ' + m.skipped + ' skipped</div></div>';
+        }).join('');
+        var ans = (s.answers || []).map(function (a) {
+          return '<tr><td><b>Q' + a.number + '</b></td><td>' + U.esc(a.subtopic_name) + '</td>' +
+            '<td>' + (a.selected_label ? '<b>' + U.esc(a.selected_label) + '</b>' : '—') + '</td>' +
+            '<td>' + (a.correct_label ? U.esc(a.correct_label) : '—') + '</td>' +
+            '<td>' + (RESULT[a.result] || '') + '</td><td>' + fmtDuration(a.time_spent_seconds) + '</td></tr>';
+        }).join('');
+        return head + '<tr class="td-qa-qdetail" data-qa-student-detail="' + s.student_id + '"><td colspan="5"><div class="td-qa-grid">' +
+          '<div class="td-detail-card"><h4>By subtopic</h4>' + (subs || '<p class="td-desc">No answers.</p>') + '</div>' +
+          '<div class="td-detail-card"><h4>Question by question</h4><div class="td-table-wrap"><table class="td-data td-qa-table td-qa-ans">' +
+          '<thead><tr><th>#</th><th>Subtopic</th><th>Chose</th><th>Answer</th><th>Result</th><th>Time</th></tr></thead><tbody>' + ans +
+          '</tbody></table></div></div></div></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    var waiting = d.not_submitted || [];
+    if (waiting.length) {
+      table += '<div class="td-detail-card" style="margin-top:12px;"><h4>Not submitted yet <span class="td-desc">(' + waiting.length + ')</span></h4>' +
+        '<div class="td-qa-chips">' + waiting.map(function (w) {
+          return '<span class="td-qa-chip td-qa-chip-muted">' + U.esc(w.username) + ' <span class="td-desc">' +
+            (w.status === 'in_progress' ? 'in progress' : 'not started') + '</span></span>';
+        }).join('') + '</div></div>';
+    }
+    return table;
   }
 
   /* 4. Strong and weak areas across the class */
@@ -297,7 +361,7 @@
   function invalidate() { cache = {}; Object.keys(pickers).forEach(function (k) { pickers[k].list = null; }); }
 
   window.tdQuizAnalysis = {
-    mount: mount, mountForQuiz: mountForQuiz, pick: pick, setTab: setTab, toggleQuestion: toggleQuestion,
+    mount: mount, mountForQuiz: mountForQuiz, pick: pick, setTab: setTab, toggleQuestion: toggleQuestion, toggleStudent: toggleStudent,
     retry: retry, invalidate: invalidate
   };
 })();
