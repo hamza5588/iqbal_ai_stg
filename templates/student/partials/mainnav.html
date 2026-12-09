@@ -8,7 +8,7 @@
 <nav class="sd-mainnav" aria-label="Student sections">
   {% for key, label, icon in nav_items %}
   <a href="#{{ key }}" class="sd-navbtn" data-view="{{ key }}" onclick="sdShowView('{{ key }}'); return false;">
-    <img src="{{ url_for('static', filename='student/icons/' ~ icon) }}" alt="" aria-hidden="true">
+    <img src="{{ url_for('static', filename='student/icons/' ~ icon) }}?v=me1209" alt="" aria-hidden="true">
     <span>{{ label }}</span>
   </a>
   {% endfor %}

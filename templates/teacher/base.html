@@ -71,16 +71,16 @@
   <script>
     window.TEACHER_CFG = {
       teacherId: {{ (session.get('user_id') or '') | tojson }},
-      aiIconUrl: {{ url_for('static', filename='teacher/icons/ai-chat-bot.png') | tojson }},
+      aiIconUrl: {{ (url_for('static', filename='teacher/icons/ai-chat-bot.png') ~ '?v=me1209') | tojson }},
       logoDarkOnLight: {{ logo_dark_on_light | tojson }},
       logoDark: {{ logo_dark | tojson }},
       icons: {
-        lessons: {{ url_for('static', filename='teacher/icons/my-lessons.png') | tojson }},
-        classes: {{ url_for('static', filename='teacher/icons/classes.png') | tojson }},
-        quizzes: {{ url_for('static', filename='teacher/icons/quizzes.png') | tojson }},
-        analytics: {{ url_for('static', filename='teacher/icons/analytics.png') | tojson }},
-        tutor: {{ url_for('static', filename='teacher/icons/ai-tutor.png') | tojson }},
-        chatBot: {{ url_for('static', filename='teacher/icons/ai-chat-bot.png') | tojson }}
+        lessons: {{ (url_for('static', filename='teacher/icons/my-lessons.png') ~ '?v=me1209') | tojson }},
+        classes: {{ (url_for('static', filename='teacher/icons/classes.png') ~ '?v=me1209') | tojson }},
+        quizzes: {{ (url_for('static', filename='teacher/icons/quizzes.png') ~ '?v=me1209') | tojson }},
+        analytics: {{ (url_for('static', filename='teacher/icons/analytics.png') ~ '?v=me1209') | tojson }},
+        tutor: {{ (url_for('static', filename='teacher/icons/ai-tutor.png') ~ '?v=me1209') | tojson }},
+        chatBot: {{ (url_for('static', filename='teacher/icons/ai-chat-bot.png') ~ '?v=me1209') | tojson }}
       }
     };
   </script>
