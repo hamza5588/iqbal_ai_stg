@@ -14,7 +14,7 @@ class TestType(Enum):
 class TargetEnvironment(Enum):
     LOCALHOST = "http://localhost:5000"
     STAGING = "https://staging.iqbalai.com"
-    PRODUCTION = "https://modern-edge.iqbalai.com"
+    PRODUCTION = "https://modernage.iqbalai.com"
     CUSTOM = "custom"
 
 @dataclass

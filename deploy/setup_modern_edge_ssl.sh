@@ -1,9 +1,9 @@
 #!/bin/bash
-# One-time: get Let's Encrypt cert for modern-edge.iqbalai.com, then switch nginx to the SSL config.
-# Prereq: DNS A record modern-edge.iqbalai.com -> 69.87.219.72, stack running with the bootstrap config.
+# One-time: get Let's Encrypt cert for modernage.iqbalai.com, then switch nginx to the SSL config.
+# Prereq: DNS A record modernage.iqbalai.com -> 69.87.219.72, stack running with the bootstrap config.
 set -euo pipefail
 APP=/opt/modern_edge
-DOMAIN=modern-edge.iqbalai.com
+DOMAIN=modernage.iqbalai.com
 EMAIL=admin@iqbalai.com
 cd "$APP"
 

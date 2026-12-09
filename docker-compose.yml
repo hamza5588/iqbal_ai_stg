@@ -4,7 +4,7 @@ services:
 
   # ----------------------------
   # NGINX DIRECT PUBLIC
-  # Domain modern-edge.iqbalai.com points directly to this server IP (69.87.219.72)
+  # Domain modernage.iqbalai.com points directly to this server IP (69.87.219.72)
   # ----------------------------
   nginx:
     build:
@@ -117,7 +117,7 @@ services:
       - TQDM_DISABLE=1
       - DB_MODE=primary
       - INSTANCE_ROLE=primary
-      - SERVER_URL=${SERVER_URL:-https://modern-edge.iqbalai.com}
+      - SERVER_URL=${SERVER_URL:-https://modernage.iqbalai.com}
       - ENV=production
 
       # PostgreSQL

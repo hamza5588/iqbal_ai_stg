@@ -96,8 +96,8 @@ class Config:
     NOMIC_API_KEY = os.getenv('NOMIC_API_KEY', '')  # Set via environment variable
     
     # Server URL for generating absolute URLs in production
-    # Set this to your production domain (e.g., 'https://modern-edge.iqbalai.com')
-    SERVER_URL = os.getenv('SERVER_URL', "https://modern-edge.iqbalai.com")
+    # Set this to your production domain (e.g., 'https://modernage.iqbalai.com')
+    SERVER_URL = os.getenv('SERVER_URL', "https://modernage.iqbalai.com")
     
     # File upload configuration
     MAX_CONTENT_LENGTH = 200 * 1024 * 1024  # 200MB max file size (multi-PDF diagnostic uploads)
