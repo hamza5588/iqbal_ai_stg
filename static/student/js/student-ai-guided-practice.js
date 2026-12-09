@@ -409,7 +409,8 @@
       return '<button type="button" class="sd-chip"' + (loading ? ' disabled' : '') + ' data-prompt="' + esc(p[1]) + '">' + esc(p[0]) + '</button>';
     }).join('');
     var dis = loading ? ' disabled' : '';
-    return '<div class="sd-chat-scroll" id="sdAigpTutorMessages">' + html + '</div>' +
+    // translate="no": browser auto-translate was turning Roman Urdu replies into broken English.
+    return '<div class="sd-chat-scroll notranslate" translate="no" id="sdAigpTutorMessages">' + html + '</div>' +
       '<div class="sd-chip-row" id="sdAigpTutorPrompts">' + prompts + '</div>' +
       '<div class="sd-chat-inputbar"><div class="sd-chat-field">' +
       '<textarea id="sdAigpTutorInput" rows="1" maxlength="1000" dir="auto" placeholder="' +

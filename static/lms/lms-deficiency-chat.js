@@ -266,7 +266,7 @@
       ? 'Ask why this is right, or why another option fails...'
       : 'I\'m stuck on this step... (Enter to send)';
     var tutorSection =
-      '<div id="lmsDeficiencyTutorMessages" class="sd-chat-scroll">' + renderTutorMessages() + '</div>' +
+      '<div id="lmsDeficiencyTutorMessages" class="sd-chat-scroll notranslate" translate="no">' + renderTutorMessages() + '</div>' +
       renderTutorSuggestedPrompts() +
       '<div class="sd-chat-inputbar">' +
       '<div class="sd-chat-field">' +

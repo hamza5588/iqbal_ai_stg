@@ -65,7 +65,7 @@
       : '';
     body.innerHTML =
       clearBtn +
-      '<div class="lms-chat-messages" id="lmsTutorMessages">' + (msgs || emptyHint) + '</div>' +
+      '<div class="lms-chat-messages notranslate" translate="no" id="lmsTutorMessages">' + (msgs || emptyHint) + '</div>' +
       '<div class="lms-chat-input-row">' +
       '<textarea id="lmsTutorInput" class="lms-textarea" rows="2" placeholder="Type your question..."' +
       (tutorLoading ? ' disabled' : '') + '></textarea>' +
