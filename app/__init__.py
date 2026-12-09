@@ -350,6 +350,8 @@ def create_app():
     app.register_blueprint(lms_bp, url_prefix='/api/lms')
     from app.routes.scenario_routes import bp as scenario_bp
     app.register_blueprint(scenario_bp, url_prefix='/api/lms/scenario')
+    from app.routes.teacher_insights_routes import bp as teacher_insights_bp
+    app.register_blueprint(teacher_insights_bp)
 
     # Serve teacher dashboard static assets (css, js, assets from teacherfrontend)
     from flask import send_from_directory

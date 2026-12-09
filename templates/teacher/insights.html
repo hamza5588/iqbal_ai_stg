@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Full Analysis | Iqbal AI</title>
+{# Teacher Full Analysis (reference: new_ref_ui/Teacher_Dashboard_Demo_v3.html). A page of its own,
+   also shown inside Class Analytics -> Full Analysis (iframe, ?embed=1), so its styles never reach the dashboard. #}
+{% set insights_v = '20261210ins1' %}
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='teacher/icons/iqbal-ai-logo.png') }}?v=n1123">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script src="{{ url_for('static', filename='teacher/insights/teacher-analytics-engine.js') }}?v={{ insights_v }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='teacher/insights/teacher-insights.css') }}?v={{ insights_v }}">
+<meta name="color-scheme" content="only light">
+</head>
+<body class="{{ 'embed' if embed else '' }}">
+<header>
+ <h1>IqbalAI <span>Full Analysis</span></h1>
+ <div class="pick">
+  <label class="small" style="color:#c7cbe8" for="classSel">Class</label><select id="classSel"></select>
+  <a class="open" href="{{ url_for('chat.teacher_dashboard') }}">← Teacher dashboard</a>
+ </div>
+</header>
+<main>
+ <nav class="tabs" id="tabs"></nav>
+ <div id="view" class="loading">Loading…</div>
+</main>
+<div id="modal" class="modal hidden" onclick="if(event.target===this)closeModal()"><div class="mbox" id="mbox"></div></div>
+<script>
+  window.ANALYTICS_API = '/api/teacher-insights';
+  window.AI_SUGGEST_API = '/api/teacher-insights';
+  window.INSIGHTS_CLASS_ID = {{ class_id | tojson }};
+</script>
+<script src="{{ url_for('static', filename='teacher/insights/teacher-insights.js') }}?v={{ insights_v }}"></script>
+</body>
+</html>

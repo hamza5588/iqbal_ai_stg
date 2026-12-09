@@ -105,3 +105,4 @@ adaptive-*.log
 !tests/test_lesson_sources.py
 !tests/test_chat_workspace_integration.py
 !tests/test_chat_multi_step_route.py
+!tests/test_teacher_insights.py

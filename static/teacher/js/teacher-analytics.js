@@ -73,8 +73,18 @@
     loadTab();
   }
 
+  // Full Analysis tab: the /teacher/insights page for the selected class, in a frame.
+  function showInsights(classId) {
+    var frame = $('tdInsightsFrame');
+    var url = '/teacher/insights?embed=1&class_id=' + encodeURIComponent(classId);
+    if (frame && frame.getAttribute('src') !== url) frame.setAttribute('src', url);
+    var open = $('tdInsightsOpen');
+    if (open) open.href = '/teacher/insights?class_id=' + encodeURIComponent(classId);
+  }
+
   async function loadTab() {
     if (!state.classId) return;
+    if (state.tab === 'insights') { showInsights(state.classId); return; }
     var seq = ++state.seq;
     var classId = state.classId;
     var tab = state.tab;
@@ -108,6 +118,7 @@
 
   function rerender() {
     destroyCharts();
+    if (state.tab === 'insights') return;  // the Full Analysis frame renders itself
     if (state.tab === 'progress') renderProgress();
     else if (state.tab === 'quizzes') renderQuizzes();
     else if (state.tab === 'struggling') renderStruggling();

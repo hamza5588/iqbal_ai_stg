@@ -1318,3 +1318,27 @@ class AIGPSessionItem(Base):
         UniqueConstraint("session_id", "position", name="uq_aigp_item_position"),
         UniqueConstraint("session_id", "question_id", name="uq_aigp_item_question"),
     )
+
+
+class TeacherActionStatus(Base):
+    """A teacher's "Done" tick on one action of the Full Analysis action plan.
+
+    ``action_key`` is the engine's plan key (quiz id | action type | domain | topic);
+    the page reads these back to compare re-taught topics with the rest.
+    """
+
+    __tablename__ = "lms_teacher_action_status"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    class_id = Column(Integer, ForeignKey("classes.id", ondelete="CASCADE"), nullable=False, index=True)
+    teacher_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    quiz_id = Column(String(64), nullable=True)
+    action_key = Column(String(500), nullable=False)
+    status = Column(String(16), nullable=False, default="todo", server_default="todo")
+    done_at = Column(String(10), nullable=True)  # YYYY-MM-DD as the page sends it
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("class_id", "action_key", name="uq_teacher_action_status"),
+        CheckConstraint("status IN ('done','todo')", name="check_teacher_action_status"),
+    )
