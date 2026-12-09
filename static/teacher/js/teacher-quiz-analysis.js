@@ -219,59 +219,219 @@
       }).join('') + '</tbody></table></div>';
   }
 
-  /* Per student: score, time, own subtopic results; click for question-by-question answers */
-  var RESULT = {
-    correct: '<span class="td-qa-res td-qa-res-c"><i class="fas fa-check"></i> Correct</span>',
-    incorrect: '<span class="td-qa-res td-qa-res-i"><i class="fas fa-xmark"></i> Incorrect</span>',
-    skipped: '<span class="td-qa-res td-qa-res-s"><i class="fas fa-minus"></i> Skipped</span>'
+  /* ── Students tab ─────────────────────────────────────────────────────────
+     One card per submitted student: tier (needs support / on track / excelling),
+     score, a mastery strip (one segment per subtopic, same order for every student
+     so the list reads like a heatmap) and their focus areas. Opening a card shows
+     subtopic mastery bars and an answer sheet; a tile opens that question with the
+     student's choice against the right answer. State: h.sFilter, h.sSort, h.sQuery,
+     h.openS {sid: true}, h.selQ {sid: qid}. */
+  var TIER = {
+    support: { label: 'Needs support', icon: 'fa-triangle-exclamation' },
+    ontrack: { label: 'On track', icon: 'fa-arrow-trend-up' },
+    excel: { label: 'Excelling', icon: 'fa-star' }
   };
 
+  function tierOf(s, th) {
+    var p = s.score_percent;
+    if (p == null) return 'ontrack';
+    if (p < (th.weak_percent || 50)) return 'support';
+    if (p >= (th.strong_percent || 75)) return 'excel';
+    return 'ontrack';
+  }
+
+  function initials(name) {
+    var parts = String(name || '?').replace(/^QA\s+/i, '').trim().split(/\s+/);
+    return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  }
+
+  function studentList(d, h) {
+    var th = d.thresholds || {};
+    var q = (h.sQuery || '').trim().toLowerCase();
+    var rows = (d.students || []).filter(function (s) {
+      if (h.sFilter && h.sFilter !== 'all' && tierOf(s, th) !== h.sFilter) return false;
+      return !q || String(s.username || '').toLowerCase().indexOf(q) >= 0;
+    });
+    var score = function (s) { return s.score_percent == null ? -1 : s.score_percent; };
+    var sorters = {
+      low: function (a, b) { return score(a) - score(b); },
+      high: function (a, b) { return score(b) - score(a); },
+      name: function (a, b) { return String(a.username).localeCompare(String(b.username)); },
+      time: function (a, b) { return (b.duration_seconds || 0) - (a.duration_seconds || 0); }
+    };
+    return rows.sort(sorters[h.sSort] || sorters.low);
+  }
+
   function studentsHtml(d, id, h) {
-    var rows = d.students || [];
-    var openS = h.openS || {};
-    var pct = function (v) { return v == null ? '—' : v + '%'; };
-    var table = '<p class="td-desc">Lowest score first. Click a student to see each answer they gave.</p>' +
-      '<div class="td-table-wrap"><table class="td-data td-qa-table"><thead><tr><th>Student</th><th>Score</th><th>Correct</th>' +
-      '<th>Time taken</th><th>Subtopics (weakest first)</th></tr></thead><tbody>' +
-      rows.map(function (s) {
-        var open = !!openS[s.student_id];
-        var chips = (s.subtopics || []).map(function (m) {
-          return '<span class="td-qa-schip td-qa-schip-' + m.band + '" title="' + U.esc(m.subtopic_name) + ': ' + m.correct + ' correct, ' +
-            m.incorrect + ' incorrect, ' + m.skipped + ' skipped">' + U.esc(m.subtopic_name) + ' <b>' + m.correct + '/' + m.responses + '</b></span>';
-        }).join('');
-        var low = s.score_percent != null && s.score_percent < ((d.thresholds || {}).weak_percent || 50);
-        var head = '<tr class="td-clickable' + (open ? ' td-expanded' : '') + '" data-qa-student="' + s.student_id + '" onclick="tdQuizAnalysis.toggleStudent(\'' + id + '\',' + s.student_id + ')">' +
-          '<td><i class="fas fa-chevron-' + (open ? 'down' : 'right') + ' td-desc"></i> <b>' + U.esc(s.username) + '</b></td>' +
-          '<td><b' + (low ? ' class="td-qa-low-score"' : '') + '>' + pct(s.score_percent) + '</b></td>' +
-          '<td>' + s.correct + ' / ' + s.total + '</td><td>' + fmtDuration(s.duration_seconds) + '</td>' +
-          '<td><div class="td-qa-schips">' + (chips || '—') + '</div></td></tr>';
-        if (!open) return head;
-        var subs = (s.subtopics || []).map(function (m) {
-          return '<div class="td-qa-area-row"><div class="td-qa-area-head"><b>' + U.esc(m.subtopic_name) + '</b>' +
-            '<b class="td-qa-area-pct">' + pct(m.percent_correct) + '</b> ' + BAND[m.band] + '</div>' + splitBar(m.correct, m.incorrect, m.skipped) +
-            '<div class="td-desc">' + m.correct + ' correct · ' + m.incorrect + ' incorrect · ' + m.skipped + ' skipped</div></div>';
-        }).join('');
-        var ans = (s.answers || []).map(function (a) {
-          return '<tr><td><b>Q' + a.number + '</b></td><td>' + U.esc(a.subtopic_name) + '</td>' +
-            '<td>' + (a.selected_label ? '<b>' + U.esc(a.selected_label) + '</b>' : '—') + '</td>' +
-            '<td>' + (a.correct_label ? U.esc(a.correct_label) : '—') + '</td>' +
-            '<td>' + (RESULT[a.result] || '') + '</td><td>' + fmtDuration(a.time_spent_seconds) + '</td></tr>';
-        }).join('');
-        return head + '<tr class="td-qa-qdetail" data-qa-student-detail="' + s.student_id + '"><td colspan="5"><div class="td-qa-grid">' +
-          '<div class="td-detail-card"><h4>By subtopic</h4>' + (subs || '<p class="td-desc">No answers.</p>') + '</div>' +
-          '<div class="td-detail-card"><h4>Question by question</h4><div class="td-table-wrap"><table class="td-data td-qa-table td-qa-ans">' +
-          '<thead><tr><th>#</th><th>Subtopic</th><th>Chose</th><th>Answer</th><th>Result</th><th>Time</th></tr></thead><tbody>' + ans +
-          '</tbody></table></div></div></div></td></tr>';
-      }).join('') + '</tbody></table></div>';
-    var waiting = d.not_submitted || [];
-    if (waiting.length) {
-      table += '<div class="td-detail-card" style="margin-top:12px;"><h4>Not submitted yet <span class="td-desc">(' + waiting.length + ')</span></h4>' +
-        '<div class="td-qa-chips">' + waiting.map(function (w) {
-          return '<span class="td-qa-chip td-qa-chip-muted">' + U.esc(w.username) + ' <span class="td-desc">' +
-            (w.status === 'in_progress' ? 'in progress' : 'not started') + '</span></span>';
-        }).join('') + '</div></div>';
+    var th = d.thresholds || {};
+    var all = d.students || [];
+    var counts = { all: all.length, support: 0, ontrack: 0, excel: 0 };
+    all.forEach(function (s) { counts[tierOf(s, th)] += 1; });
+    var f = h.sFilter || 'all';
+    var pill = function (key, label, icon) {
+      return '<button type="button" class="td-qs-pill td-qs-pill-' + key + (f === key ? ' active' : '') + '" aria-pressed="' + (f === key) + '"' +
+        ' onclick="tdQuizAnalysis.studentFilter(\'' + id + '\',\'' + key + '\')">' + (icon ? '<i class="fas ' + icon + '"></i>' : '') +
+        '<span>' + label + '</span><b>' + counts[key] + '</b></button>';
+    };
+    var sort = h.sSort || 'low';
+    var sortOpt = function (v, label) { return '<option value="' + v + '"' + (sort === v ? ' selected' : '') + '>' + label + '</option>'; };
+    var order = (d.subtopics || []).map(function (s) { return s.subtopic_name; });
+    var legend = order.length ? '<details class="td-qs-legend"><summary>Mastery strip: ' + order.length + ' subtopics, weakest for the class first</summary><ol>' +
+      order.map(function (n) { return '<li>' + U.esc(n) + '</li>'; }).join('') + '</ol></details>' : '';
+
+    return '<div class="td-qs" data-qa-students>' +
+      '<div class="td-qs-toolbar">' +
+        '<div class="td-qs-pills" role="group" aria-label="Filter students">' +
+          pill('all', 'All') + pill('support', TIER.support.label, TIER.support.icon) +
+          pill('ontrack', TIER.ontrack.label, TIER.ontrack.icon) + pill('excel', TIER.excel.label, TIER.excel.icon) +
+        '</div>' +
+        '<div class="td-qs-tools">' +
+          '<label class="td-qs-search"><i class="fas fa-magnifying-glass" aria-hidden="true"></i>' +
+          '<input type="search" placeholder="Search student" aria-label="Search student" value="' + U.esc(h.sQuery || '') + '"' +
+          ' oninput="tdQuizAnalysis.studentSearch(\'' + id + '\', this.value)"></label>' +
+          '<select class="td-select td-qs-sort" aria-label="Sort students" onchange="tdQuizAnalysis.studentSort(\'' + id + '\', this.value)">' +
+          sortOpt('low', 'Lowest score first') + sortOpt('high', 'Highest score first') + sortOpt('name', 'Name A–Z') + sortOpt('time', 'Longest time first') +
+          '</select>' +
+        '</div>' +
+      '</div>' + legend +
+      '<div class="td-qs-list" data-qs-list="' + id + '">' + studentCards(d, id, h) + '</div>' +
+      notSubmittedHtml(d) +
+      '</div>';
+  }
+
+  function studentCards(d, id, h) {
+    var rows = studentList(d, h);
+    if (!rows.length) {
+      return '<div class="td-qs-empty"><i class="fas fa-user-slash"></i><p>No students match this filter.</p></div>';
     }
-    return table;
+    var th = d.thresholds || {};
+    var order = (d.subtopics || []).map(function (s) { return s.subtopic_name; });
+    var openS = h.openS || {};
+    return rows.map(function (s) {
+      var tier = tierOf(s, th);
+      var open = !!openS[s.student_id];
+      var mine = {};
+      (s.subtopics || []).forEach(function (m) { mine[m.subtopic_name] = m; });
+      var strip = order.map(function (name) {
+        var m = mine[name];
+        var band = m ? m.band : 'none';
+        var tip = name + (m ? ': ' + m.correct + '/' + m.responses + ' correct' : ': not answered');
+        return '<span class="td-qs-seg td-qs-seg-' + band + '" title="' + U.esc(tip) + '"></span>';
+      }).join('');
+      var weak = (s.subtopics || []).filter(function (m) { return m.band === 'weak'; }).map(function (m) { return m.subtopic_name; });
+      var focus = weak.length
+        ? '<span class="td-qs-focus-label">Focus:</span> ' + U.esc(weak.slice(0, 2).join(', ')) + (weak.length > 2 ? ' <span class="td-qs-more">+' + (weak.length - 2) + ' more</span>' : '')
+        : '<span class="td-qs-focus-ok"><i class="fas fa-circle-check"></i> No weak subtopic</span>';
+      var pct = s.score_percent == null ? 0 : s.score_percent;
+      var card = '<div class="td-qs-card td-qs-' + tier + (open ? ' open' : '') + '" data-qa-student="' + s.student_id + '">' +
+        '<button type="button" class="td-qs-row" aria-expanded="' + open + '" onclick="tdQuizAnalysis.toggleStudent(\'' + id + '\',' + s.student_id + ')">' +
+          '<span class="td-qs-avatar" aria-hidden="true">' + U.esc(initials(s.username)) + '</span>' +
+          '<span class="td-qs-who"><b>' + U.esc(s.username) + '</b>' +
+            '<small><span class="td-qs-tier"><i class="fas ' + TIER[tier].icon + '"></i> ' + TIER[tier].label + '</span>' +
+            ' · ' + s.correct + '/' + s.total + ' correct · <i class="far fa-clock"></i> ' + fmtDuration(s.duration_seconds) + '</small></span>' +
+          '<span class="td-qs-score"><b>' + (s.score_percent == null ? '—' : s.score_percent + '%') + '</b>' +
+            '<span class="td-qs-bar"><span style="width:' + Math.max(0, Math.min(100, pct)) + '%"></span></span></span>' +
+          '<span class="td-qs-mastery"><span class="td-qs-strip" aria-label="Subtopic mastery">' + strip + '</span>' +
+            '<small class="td-qs-focus">' + focus + '</small></span>' +
+          '<i class="fas fa-chevron-down td-qs-chev" aria-hidden="true"></i>' +
+        '</button>';
+      if (open) card += studentDetail(d, id, h, s);
+      return card + '</div>';
+    }).join('');
+  }
+
+  function studentDetail(d, id, h, s) {
+    var qById = {};
+    (d.questions || []).forEach(function (q) { qById[q.question_id] = q; });
+    var subs = (s.subtopics || []).slice().sort(function (a, b) { return (a.percent_correct || 0) - (b.percent_correct || 0); });
+    var bars = subs.map(function (m) {
+      var p = m.percent_correct || 0;
+      return '<div class="td-qs-mrow"><div class="td-qs-mhead"><span>' + U.esc(m.subtopic_name) + '</span>' +
+        '<b>' + m.correct + '/' + m.responses + '</b></div>' +
+        '<span class="td-qs-mbar td-qs-mbar-' + m.band + '"><span style="width:' + p + '%"></span></span>' +
+        (m.skipped ? '<small class="td-desc">' + m.skipped + ' skipped</small>' : '') + '</div>';
+    }).join('');
+    var answers = s.answers || [];
+    var selQ = (h.selQ || {})[s.student_id];
+    if (selQ == null) {
+      var firstWrong = answers.find(function (a) { return a.result !== 'correct'; });
+      selQ = (firstWrong || answers[0] || {}).question_id;
+    }
+    var tally = { correct: 0, incorrect: 0, skipped: 0 };
+    answers.forEach(function (a) { tally[a.result] = (tally[a.result] || 0) + 1; });
+    var tiles = answers.map(function (a) {
+      var icon = a.result === 'correct' ? 'fa-check' : a.result === 'incorrect' ? 'fa-xmark' : 'fa-minus';
+      var label = 'Question ' + a.number + ', ' + a.result + (a.selected_label ? ', chose ' + a.selected_label : '') + ', answer ' + (a.correct_label || '?');
+      return '<button type="button" class="td-qs-tile td-qs-tile-' + a.result + (a.question_id === selQ ? ' active' : '') + '" aria-label="' + U.esc(label) + '"' +
+        ' aria-pressed="' + (a.question_id === selQ) + '" onclick="tdQuizAnalysis.studentQuestion(\'' + id + '\',' + s.student_id + ',' + a.question_id + ')">' +
+        '<span>Q' + a.number + '</span><i class="fas ' + icon + '"></i>' +
+        (a.result === 'incorrect' && a.selected_label ? '<small>' + U.esc(a.selected_label) + '→' + U.esc(a.correct_label || '?') + '</small>' : '') +
+        '</button>';
+    }).join('');
+    var sel = answers.find(function (a) { return a.question_id === selQ; });
+    var qd = sel ? qById[sel.question_id] : null;
+    var focusPanel = '';
+    if (sel && qd) {
+      var opts = (qd.options || []).map(function (op, i) {
+        var right = i === qd.correct_option_index;
+        var picked = sel.selected_label != null && op.label === sel.selected_label;
+        var cls = right ? ' right' : picked ? ' wrong' : '';
+        var tag = right ? '<em>Correct answer</em>' : picked ? '<em>Student\'s choice</em>' : '';
+        if (right && picked) tag = '<em>Student\'s choice · Correct</em>';
+        return '<li class="td-qs-opt' + cls + '"><span class="td-qs-optl">' + U.esc(op.label) + '</span><span class="td-qs-optt">' + U.esc(op.text) + '</span>' + tag + '</li>';
+      }).join('');
+      var verdict = sel.result === 'correct' ? '<span class="td-qs-verdict ok"><i class="fas fa-check"></i> Answered correctly</span>'
+        : sel.result === 'incorrect' ? '<span class="td-qs-verdict bad"><i class="fas fa-xmark"></i> Chose ' + U.esc(sel.selected_label || '?') + ', answer is ' + U.esc(sel.correct_label || '?') + '</span>'
+        : '<span class="td-qs-verdict skip"><i class="fas fa-minus"></i> Skipped · answer is ' + U.esc(sel.correct_label || '?') + '</span>';
+      focusPanel = '<div class="td-qs-qview" aria-live="polite"><div class="td-qs-qmeta"><b>Q' + sel.number + '</b>' +
+        '<span class="td-qs-qsub">' + U.esc(sel.subtopic_name) + '</span>' + verdict +
+        '<span class="td-desc"><i class="far fa-clock"></i> ' + fmtDuration(sel.time_spent_seconds) + '</span></div>' +
+        '<p class="td-qs-qtext">' + U.esc(qd.question_text || '') + '</p><ul class="td-qs-opts">' + opts + '</ul></div>';
+    }
+    var weak = subs.filter(function (m) { return m.band === 'weak'; });
+    var strong = subs.filter(function (m) { return m.band === 'strong'; });
+    var callout = '<div class="td-qs-callouts">' +
+      (weak.length ? '<div class="td-qs-callout bad"><i class="fas fa-bullseye"></i><div><b>Needs help with</b><span>' +
+        U.esc(weak.map(function (m) { return m.subtopic_name; }).join(', ')) + '</span></div></div>' : '') +
+      (strong.length ? '<div class="td-qs-callout ok"><i class="fas fa-medal"></i><div><b>Strong in</b><span>' +
+        U.esc(strong.map(function (m) { return m.subtopic_name; }).join(', ')) + '</span></div></div>' : '') +
+      '</div>';
+    return '<div class="td-qs-detail" data-qa-student-detail="' + s.student_id + '">' + callout +
+      '<div class="td-qs-cols">' +
+        '<section class="td-qs-panel"><h5>Subtopic mastery</h5>' + (bars || '<p class="td-desc">No answers.</p>') + '</section>' +
+        '<section class="td-qs-panel"><h5>Answer sheet <span class="td-qs-tally"><span class="c">' + tally.correct + ' correct</span>' +
+          '<span class="i">' + tally.incorrect + ' wrong</span><span class="s">' + tally.skipped + ' skipped</span></span></h5>' +
+          '<div class="td-qs-tiles">' + tiles + '</div>' + focusPanel + '</section>' +
+      '</div></div>';
+  }
+
+  function notSubmittedHtml(d) {
+    var waiting = d.not_submitted || [];
+    if (!waiting.length) return '';
+    return '<div class="td-qs-waiting"><h5><i class="far fa-hourglass-half"></i> Not submitted yet <span>' + waiting.length + '</span></h5>' +
+      '<div class="td-qs-wlist">' + waiting.map(function (w) {
+        var prog = w.status === 'in_progress';
+        return '<span class="td-qs-wchip' + (prog ? ' prog' : '') + '"><span class="td-qs-avatar sm" aria-hidden="true">' + U.esc(initials(w.username)) + '</span>' +
+          U.esc(w.username) + '<em>' + (prog ? 'In progress' : 'Not started') + '</em></span>';
+      }).join('') + '</div></div>';
+  }
+
+  function studentFilter(id, key) { var h = hosts[id]; if (!h) return; h.sFilter = key; paint(id); }
+  function studentSort(id, key) { var h = hosts[id]; if (!h) return; h.sSort = key; paint(id); }
+  function studentSearch(id, value) {
+    var h = hosts[id];
+    if (!h) return;
+    h.sQuery = value;
+    var entry = cache[h.classId + ':' + h.aid];
+    var list = document.querySelector('[data-qs-list="' + id + '"]');
+    if (list && entry && entry.data) list.innerHTML = studentCards(entry.data, id, h);  // keep the input's focus
+  }
+  function studentQuestion(id, sid, qid) {
+    var h = hosts[id];
+    if (!h) return;
+    h.selQ = h.selQ || {};
+    h.selQ[sid] = qid;
+    paint(id);
   }
 
   /* 4. Strong and weak areas across the class */
@@ -362,6 +522,7 @@
 
   window.tdQuizAnalysis = {
     mount: mount, mountForQuiz: mountForQuiz, pick: pick, setTab: setTab, toggleQuestion: toggleQuestion, toggleStudent: toggleStudent,
+    studentFilter: studentFilter, studentSort: studentSort, studentSearch: studentSearch, studentQuestion: studentQuestion,
     retry: retry, invalidate: invalidate
   };
 })();
