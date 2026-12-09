@@ -15,20 +15,20 @@ THEME_SETTING_KEY = "platform_theme"
 
 # Preset palettes — "iqbal_blue" is the new UI design (updated_new_ui) and the default
 THEME_PRESETS: Dict[str, Dict[str, str]] = {
-    # Modern Edge branch default: Modernage Public School & College purple (maps.edu.pk brand colour).
+    # Modernage branch default: Modernage Public School & College purple (maps.edu.pk brand colour).
     "modern_edge": {
         "primary": "#5f3c76",
         "secondary": "#3f2852",
         "light": "#ece7ee",
         "muted": "#f6f2f8",
-        "name": "Modern Edge Purple",
+        "name": "Modernage Purple",
     },
     "iqbal_blue": {
         "primary": "#5f3c76",
         "secondary": "#3f2852",
         "light": "#ece7ee",
         "muted": "#f6f2f8",
-        "name": "Modern Edge Purple",
+        "name": "Modernage Purple",
     },
 }
 
