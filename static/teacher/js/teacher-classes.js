@@ -16,6 +16,7 @@
     eligible: [],
     selected: {},
     quizzes: [],
+    anaAid: null,      // Quiz Analysis sub-tab: selected assignment id
     panel: null,       // { sid, kind } - the one open per-student progress panel
     topicCache: {},
     charts: [],
@@ -219,6 +220,7 @@
     return '<div class="td-inner-tabs">' +
       '<button type="button" class="td-stab' + (state.tab === 'roster' ? ' active' : '') + '" onclick="tdClasses.setTab(\'roster\')"><i class="fas fa-users"></i> Roster</button>' +
       '<button type="button" class="td-stab' + (state.tab === 'add' ? ' active' : '') + '" onclick="tdClasses.setTab(\'add\')"><i class="fas fa-user-plus"></i> Add Students</button>' +
+      '<button type="button" class="td-stab' + (state.tab === 'analysis' ? ' active' : '') + '" onclick="tdClasses.setTab(\'analysis\')"><i class="fas fa-chart-pie"></i> Quiz Analysis</button>' +
       '</div><div data-slot="detail"><div class="td-empty"><div class="td-spinner"></div></div></div>';
   }
 
@@ -235,6 +237,7 @@
       state.eligible = [];
       state.selected = {};
       state.quizzes = [];
+      state.anaAid = null;
       state.panel = null;
       state.topicCache = {};
       destroyCharts();
@@ -272,7 +275,39 @@
   function renderDetail() {
     var slot = document.querySelector('#tdClassBody-' + state.expandedId + ' [data-slot="detail"]');
     if (!slot) return;
-    if (state.tab === 'roster') renderRoster(slot); else renderAddStudents(slot);
+    if (state.tab === 'roster') renderRoster(slot);
+    else if (state.tab === 'analysis') renderQuizAnalysis(slot);
+    else renderAddStudents(slot);
+  }
+
+  /* ── Quiz Analysis sub-tab: pick one published assignment of this class, then the
+     whole-class analysis from teacher-quiz-analysis.js (GET /classes/:id/assignments/:aid/analysis). ── */
+  function renderQuizAnalysis(slot) {
+    var list = (state.quizzes || []).slice().sort(function (a, b) { return b.assignment_id - a.assignment_id; });
+    if (!list.length) {
+      slot.innerHTML = '<div class="td-empty" style="padding:18px;"><p>No published quizzes in this class yet. ' +
+        'Assign a quiz from the Quizzes tab to see its analysis here.</p></div>';
+      return;
+    }
+    if (!list.some(function (a) { return a.assignment_id === state.anaAid; })) {
+      var firstDone = list.find(function (a) { return a.submitted_count > 0; });
+      state.anaAid = (firstDone || list[0]).assignment_id;
+    }
+    var opts = list.map(function (a) {
+      return '<option value="' + a.assignment_id + '"' + (a.assignment_id === state.anaAid ? ' selected' : '') + '>' +
+        U.esc(a.title) + ' (' + (a.submitted_count || 0) + '/' + (a.total_students || 0) + ' submitted)</option>';
+    }).join('');
+    slot.innerHTML = '<div class="td-qa-picker"><label class="td-desc" for="tdClassAnaSel">Quiz</label>' +
+      '<select id="tdClassAnaSel" class="td-select" onchange="tdClasses.pickAnalysis(this.value)"' +
+      (list.length === 1 ? ' disabled' : '') + '>' + opts + '</select></div>' +
+      '<div class="td-qa" id="tdClassAna-' + state.expandedId + '"></div>';
+    var host = $('tdClassAna-' + state.expandedId);
+    if (host && window.tdQuizAnalysis) window.tdQuizAnalysis.mount(host, state.expandedId, state.anaAid);
+  }
+
+  function pickAnalysis(aid) {
+    state.anaAid = Number(aid);
+    renderDetail();
   }
 
   /* ── Roster status + per-student progress panels ──
@@ -622,7 +657,7 @@
   function setTab(tab) {
     state.tab = tab;
     document.querySelectorAll('#tdClassBody-' + state.expandedId + ' .td-inner-tabs .td-stab').forEach(function (b, i) {
-      b.classList.toggle('active', (tab === 'roster' && i === 0) || (tab === 'add' && i === 1));
+      b.classList.toggle('active', ['roster', 'add', 'analysis'][i] === tab);
     });
     renderDetail();
   }
@@ -758,7 +793,7 @@
 
   window.tdClasses = {
     decideRetake: decideRetake,
-    load: load, render: render, toggle: toggle, setTab: setTab,
+    load: load, render: render, toggle: toggle, setTab: setTab, pickAnalysis: pickAnalysis,
     addStudents: addStudents, removeStudent: removeStudent, openPanel: openPanel,
     startEdit: startEdit, cancelEdit: cancelEdit, saveEdit: saveEdit, removeClass: removeClass,
     openCreate: openCreate, closeCreate: closeCreate, submitCreate: submitCreate,
