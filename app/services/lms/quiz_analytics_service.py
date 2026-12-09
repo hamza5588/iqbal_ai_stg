@@ -186,25 +186,53 @@ def get_quiz_analysis(class_id: int, assignment_id: int, teacher_id: int) -> dic
         row_answers = answers.get(att.id, {})
         correct = 0
         seen = 0
+        my_answers: List[dict] = []
+        my_areas: Dict[str, dict] = {}
         for qid in seen_by_attempt.get(att.id, []):
             row = q_rows.get(qid)
             if row is None:
                 continue
             seen += 1
             ans = row_answers.get(qid)
+            area = row["area"]
+            mine = my_areas.setdefault(area["key"], {
+                "subtopic_id": area["subtopic_id"], "subtopic_name": area["subtopic_name"],
+                "correct": 0, "incorrect": 0, "skipped": 0,
+            })
+            ci = row["correct_option_index"]
+            entry = {
+                "question_id": qid, "number": row["number"], "subtopic_name": area["subtopic_name"],
+                "selected_label": None,
+                "correct_label": row["options"][ci]["label"] if ci is not None and 0 <= ci < len(row["options"]) else None,
+                "time_spent_seconds": ans.time_spent_seconds if ans is not None else None,
+            }
+            my_answers.append(entry)
             if ans is None or ans.selected_option_index is None:
                 row["skipped"] += 1
+                mine["skipped"] += 1
+                entry["result"] = "skipped"
                 continue
             if ans.is_correct:
                 row["correct"] += 1
+                mine["correct"] += 1
                 correct += 1
+                entry["result"] = "correct"
             else:
                 row["incorrect"] += 1
+                mine["incorrect"] += 1
+                entry["result"] = "incorrect"
             idx = ans.selected_option_index
             if 0 <= idx < len(row["options"]):
                 row["options"][idx]["picked"] += 1
+                entry["selected_label"] = row["options"][idx]["label"]
             if ans.time_spent_seconds:
                 row["_times"].append(ans.time_spent_seconds)
+        my_answers.sort(key=lambda e: e["number"])
+        for mine in my_areas.values():
+            n = mine["correct"] + mine["incorrect"] + mine["skipped"]
+            mine["responses"] = n
+            mine["percent_correct"] = _pct(mine["correct"], n)
+            mine["band"] = _band(mine["percent_correct"], n)
         if att.max_score:
             percent = round(100.0 * (att.score or 0) / att.max_score, 1)
         else:
@@ -220,6 +248,11 @@ def get_quiz_analysis(class_id: int, assignment_id: int, teacher_id: int) -> dic
             "correct": correct,
             "total": seen,
             "duration_seconds": duration,
+            "attempt_id": att.id,
+            "submitted_at": att.submitted_at.isoformat() if att.submitted_at else None,
+            "subtopics": sorted(my_areas.values(),
+                                key=lambda m: (m["percent_correct"] is None, m["percent_correct"] or 0)),
+            "answers": my_answers,
         })
     students.sort(key=lambda s: (s["score_percent"] is None, s["score_percent"] or 0))
 
@@ -335,10 +368,13 @@ def get_quiz_analysis(class_id: int, assignment_id: int, teacher_id: int) -> dic
                     key=lambda r: -(r["percent_correct"] or 0),
                 )[:5]
             ],
-            "students_needing_support": [s for s in students
-                                         if s["score_percent"] is not None and s["score_percent"] < WEAK_PERCENT],
+            "students_needing_support": [
+                {k: s[k] for k in ("student_id", "username", "score_percent", "correct", "total")}
+                for s in students if s["score_percent"] is not None and s["score_percent"] < WEAK_PERCENT
+            ],
         },
         "students": students,
+        "not_submitted": _not_submitted(db, assignment.id, student_ids, {s["student_id"] for s in students}),
         "thresholds": {"strong_percent": STRONG_PERCENT, "weak_percent": WEAK_PERCENT,
                        "min_responses": MIN_RESPONSES},
         "policy": POLICY,
@@ -387,6 +423,32 @@ def list_quiz_class_assignments(quiz_id: int, teacher_id: int) -> List[dict]:
             "enrolled_students": len(enrolled),
             "submitted_count": submitted,
         })
+    return out
+
+
+def _not_submitted(db, assignment_id: int, student_ids: List[int], submitted: set) -> List[dict]:
+    """Enrolled students with no submitted attempt, and how far they got."""
+    missing = [sid for sid in student_ids if sid not in submitted]
+    if not missing:
+        return []
+    status = {
+        s.student_id: s.status
+        for s in db.query(AssignmentSubmission).filter(
+            AssignmentSubmission.assignment_id == assignment_id,
+            AssignmentSubmission.student_id.in_(missing),
+        ).all()
+    }
+    users = {u.id: u for u in db.query(DBUser).filter(DBUser.id.in_(missing)).all()}
+    out = []
+    for sid in missing:
+        user = users.get(sid)
+        st = status.get(sid) or "not_started"
+        out.append({
+            "student_id": sid,
+            "username": (user.full_name or user.username) if user else f"Student #{sid}",
+            "status": "in_progress" if st == "submitted" else st,
+        })
+    out.sort(key=lambda s: s["username"].lower())
     return out
 
 
