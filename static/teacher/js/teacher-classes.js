@@ -96,7 +96,7 @@
     return rows;
   }
 
-  var CLASS_ICONS = [['fa-book-open', '#dbeafe', '#1a56db'], ['fa-flask', '#dcfce7', '#16a34a'], ['fa-file-lines', '#ffedd5', '#ea580c'], ['fa-calculator', '#ede9fe', '#7c3aed']];
+  var CLASS_ICONS = [['fa-book-open', '#ece7ee', '#5f3c76'], ['fa-flask', '#dcfce7', '#16a34a'], ['fa-file-lines', '#ffedd5', '#ea580c'], ['fa-calculator', '#ede9fe', '#7c3aed']];
 
   function render() {
     var list = $('tdClassList');
@@ -501,7 +501,7 @@
     var charts = graphCharts(topics);
     if (!charts.length) return '<div class="td-empty" style="padding:18px;"><p>No diagnostic or quiz data for this student yet.</p></div>';
     return '<p class="td-desc" style="margin:0 0 12px;">Where the student started and where they are now, per topic — diagnostic and quiz results together, weakest topic first. ' +
-      '<span class="td-legend-dot" style="background:#7c3aed;"></span> Diagnostic &nbsp; <span class="td-legend-dot" style="background:#2563eb;"></span> Quiz</p>' +
+      '<span class="td-legend-dot" style="background:#7c3aed;"></span> Diagnostic &nbsp; <span class="td-legend-dot" style="background:#6e4a88;"></span> Quiz</p>' +
       '<div class="td-graph-grid">' + charts.map(function (c, i) {
         var first = c.points[0].score_percent, last = c.points[c.points.length - 1].score_percent;
         var stat = c.points.length > 1
@@ -529,11 +529,11 @@
           labels: pts.map(function (p) { return p.label || 'Assessment'; }),
           datasets: [{
             data: pts.map(function (p) { return Number(p.score_percent); }),
-            borderColor: c.overall ? '#0f766e' : '#2563eb', backgroundColor: c.overall ? 'rgba(15,118,110,.10)' : 'rgba(37,99,235,.10)',
+            borderColor: c.overall ? '#0f766e' : '#6e4a88', backgroundColor: c.overall ? 'rgba(15,118,110,.10)' : 'rgba(110, 74, 136,.10)',
             fill: true, tension: .3, pointRadius: 5, pointHoverRadius: 6,
             // Dots at 0% and 100% sit on the chart edge; draw them whole instead of half-clipped.
             clip: false,
-            pointBackgroundColor: pts.map(function (p) { return p.assessment_type === 'diagnostic' ? '#7c3aed' : '#2563eb'; })
+            pointBackgroundColor: pts.map(function (p) { return p.assessment_type === 'diagnostic' ? '#7c3aed' : '#6e4a88'; })
           }]
         },
         options: {

@@ -11,7 +11,7 @@ const COLOR_PALETTES = {
     blue: {
         primary: '#0ea5e9',
         secondary: '#0284c7',
-        tertiary: '#3b82f6',
+        tertiary: '#8763a3',
         light: '#e0f2fe',
         lighter: '#f0f9ff',
         name: 'Sky Blue'
@@ -90,7 +90,7 @@ const SEMANTIC_COLORS = {
     success: '#22c55e',
     warning: '#f59e0b',
     error: '#ef4444',
-    info: '#3b82f6'
+    info: '#8763a3'
 };
 
 // Animation settings

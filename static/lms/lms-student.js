@@ -786,7 +786,7 @@
     if (!wsState.notes) {
       try { wsState.notes = localStorage.getItem(wsNotesKey()) || ''; } catch (e) { /* ignore */ }
     }
-    var colors = ['#111827', '#dc2626', '#2563eb', '#16a34a'];
+    var colors = ['#111827', '#dc2626', '#6e4a88', '#16a34a'];
     var swatches = colors.map(function (c) {
       return '<button type="button" class="lms-diag-workspace-swatch' + (wsState.color === c && !wsState.erasing ? ' active' : '') +
         '" style="background:' + c + '" onclick="lmsWsSetColor(\'' + c + '\')" aria-label="pen colour"></button>';

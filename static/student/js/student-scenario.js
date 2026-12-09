@@ -109,7 +109,7 @@
     if (r.state === 'under_review') return '<p class="sd-note" data-sba-state="under_review">' + badge('under_review', 'Under teacher review') + ' Your teacher is checking this grade.</p>';
     var html = '<div data-sba-state="released" style="margin-top:12px;"><div class="sba-score" data-sba-score>' + esc(r.score) + ' / ' + esc(r.max_score) + '</div>' +
       (r.teacher_adjusted ? '<div class="sd-note">Score set by your teacher.</div>' : '') +
-      (r.teacher_feedback ? '<div class="sba-warn" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;"><b>Teacher feedback:</b> ' + esc(r.teacher_feedback) + '</div>' : '') +
+      (r.teacher_feedback ? '<div class="sba-warn" style="background:#f6f2f8;border-color:#d9cce3;color:#2e1a3d;"><b>Teacher feedback:</b> ' + esc(r.teacher_feedback) + '</div>' : '') +
       r.criteria.map(function (c) {
         return '<div class="sba-crit"><span>' + esc(c.label) + ' (' + c.weight + '%)</span><b>' + c.score + ' / ' + c.max + '</b>' +
           '<div class="sba-bar"><span style="width:' + (c.max ? Math.round(100 * c.score / c.max) : 0) + '%"></span></div><small>' + esc(c.justification || '') + '</small></div>';

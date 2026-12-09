@@ -15,79 +15,24 @@ THEME_SETTING_KEY = "platform_theme"
 
 # Preset palettes — "iqbal_blue" is the new UI design (updated_new_ui) and the default
 THEME_PRESETS: Dict[str, Dict[str, str]] = {
+    # Modern Edge branch default: Modernage Public School & College purple (maps.edu.pk brand colour).
+    "modern_edge": {
+        "primary": "#5f3c76",
+        "secondary": "#3f2852",
+        "light": "#ece7ee",
+        "muted": "#f6f2f8",
+        "name": "Modern Edge Purple",
+    },
     "iqbal_blue": {
-        "primary": "#1a56db",
-        "secondary": "#12408a",
-        "light": "#dbeafe",
-        "muted": "#eff6ff",
-        "name": "Iqbal Blue",
-    },
-    "green": {
-        "primary": "#166534",
-        "secondary": "#14532d",
-        "light": "#dcfce7",
-        "muted": "#f0fdf4",
-        "name": "Iqbal Green",
-    },
-    "emerald": {
-        "primary": "#10b981",
-        "secondary": "#059669",
-        "light": "#d1fae5",
-        "muted": "#f0fdf4",
-        "name": "Emerald",
-    },
-    "blue": {
-        "primary": "#0ea5e9",
-        "secondary": "#0284c7",
-        "light": "#e0f2fe",
-        "muted": "#f0f9ff",
-        "name": "Sky Blue",
-    },
-    "indigo": {
-        "primary": "#6366f1",
-        "secondary": "#4f46e5",
-        "light": "#e0e7ff",
-        "muted": "#f0f4ff",
-        "name": "Indigo",
-    },
-    "purple": {
-        "primary": "#a855f7",
-        "secondary": "#9333ea",
-        "light": "#f3e8ff",
-        "muted": "#faf5ff",
-        "name": "Purple",
-    },
-    "rose": {
-        "primary": "#f43f5e",
-        "secondary": "#e11d48",
-        "light": "#ffe4e6",
-        "muted": "#fff1f2",
-        "name": "Rose",
-    },
-    "orange": {
-        "primary": "#f97316",
-        "secondary": "#ea580c",
-        "light": "#fed7aa",
-        "muted": "#fff7ed",
-        "name": "Orange",
-    },
-    "cyan": {
-        "primary": "#06b6d4",
-        "secondary": "#0891b2",
-        "light": "#cffafe",
-        "muted": "#ecf9ff",
-        "name": "Cyan",
-    },
-    "teal": {
-        "primary": "#14b8a6",
-        "secondary": "#0d9488",
-        "light": "#ccfbf1",
-        "muted": "#f0fdfa",
-        "name": "Teal",
+        "primary": "#5f3c76",
+        "secondary": "#3f2852",
+        "light": "#ece7ee",
+        "muted": "#f6f2f8",
+        "name": "Modern Edge Purple",
     },
 }
 
-DEFAULT_PRESET = "iqbal_blue"
+DEFAULT_PRESET = "modern_edge"
 
 
 def _hex_to_rgb(hex_color: str) -> Optional[Tuple[int, int, int]]:

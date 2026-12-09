@@ -1,17 +1,6 @@
-{# Iqbal AI logo — variants: dark-on-light | dark | light | icon
-   dark-on-light / dark render the new-design logo (updated_new_ui/icons/iqbal AI Logo.png, same image as the
-   teacher/student dashboards; every page is light now). icon / light keep the theme-tinted mask. #}
+{# Modern Edge branch: every Iqbal AI logo slot renders the school lockup (partials/school_brand.html)
+   with "Powered by IQBAL AI". variants: dark-on-light | dark | light | icon (icon = shield only). #}
 {% set logo_variant = variant|default('dark-on-light') %}
-{% set logo_height = height|default('38px') %}
-{% set logo_class = class|default('') %}
-
-{% if logo_variant == 'icon' %}
-<span class="iqbal-logo iqbal-logo--icon {{ logo_class }}" style="--iqbal-logo-h: {{ logo_height }};" role="img" aria-label="Iqbal AI"></span>
-
-{% elif logo_variant in ('dark', 'dark-on-light') %}
-<img class="iqbal-logo iqbal-logo--image {{ logo_class }}" src="{{ url_for('static', filename='images/iqbal-ai-logo-2026.png') }}?v=n1123"
-     alt="IQBAL AI - Intelligent Learning Platform" style="height: {{ logo_height }}; width: auto; display: block;">
-
-{% else %}
-<span class="iqbal-logo iqbal-logo--light {{ logo_class }}" style="--iqbal-logo-h: {{ logo_height }};" role="img" aria-label="Iqbal AI - Intelligent Learning Platform"></span>
-{% endif %}
+{% with height=height|default('38px'), mode=('icon' if logo_variant == 'icon' else 'full'), class=class|default('') %}
+{% include 'partials/school_brand.html' %}
+{% endwith %}

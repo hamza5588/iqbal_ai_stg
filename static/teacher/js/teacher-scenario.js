@@ -10,7 +10,7 @@
     ['reference_answers', 'Reference answers', 'Model explanations used only for grading. Never shown to students.', 'fa-key']
   ];
   var DIFFS = [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']];
-  var RUBRIC_COLORS = ['#1a56db', '#0ea5e9', '#8b5cf6', '#14b8a6', '#f59e0b', '#ec4899'];
+  var RUBRIC_COLORS = ['#5f3c76', '#0ea5e9', '#8b5cf6', '#14b8a6', '#f59e0b', '#ec4899'];
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }

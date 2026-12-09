@@ -5,9 +5,9 @@
             --d-ink: #1e293b;
             --d-muted: #64748b;
             --d-line: #e2e8f0;
-            --d-cyan: #1a56db;
-            --d-cyan-deep: #12408a;
-            --d-bg: #f4f7fc;
+            --d-cyan: #5f3c76;
+            --d-cyan-deep: #3f2852;
+            --d-bg: #f6f4f8;
         }
         #diagnostic-section .d-page-head {
             display: flex;
@@ -125,7 +125,7 @@
         #diagnostic-section .d-select:focus {
             outline: none;
             border-color: var(--d-cyan);
-            box-shadow: 0 0 0 3px rgba(26,86,219, 0.15);
+            box-shadow: 0 0 0 3px rgba(95, 60, 118, 0.15);
         }
         #diagnostic-section .d-drop {
             position: relative;
@@ -142,7 +142,7 @@
         #diagnostic-section .d-drop:hover,
         #diagnostic-section .d-drop.is-dragover {
             border-color: var(--d-cyan);
-            background: #eff6ff;
+            background: #f6f2f8;
         }
         #diagnostic-section .d-drop i {
             color: var(--d-cyan);
@@ -299,7 +299,7 @@
             background: #fff;
             transition: border-color 0.15s ease;
         }
-        #diagnostic-section .d-row:hover { border-color: #bfdbfe; }
+        #diagnostic-section .d-row:hover { border-color: #d9cce3; }
         #diagnostic-section .d-row.is-muted {
             background: #fafbfc;
             opacity: 0.9;
@@ -325,7 +325,7 @@
             border-radius: 0.35rem;
             padding: 0.2rem 0.45rem;
         }
-        #diagnostic-section .d-chip.grade { background: #dbeafe; color: #12408a; }
+        #diagnostic-section .d-chip.grade { background: #ece7ee; color: #3f2852; }
         #diagnostic-section .d-chip.unset { background: #f1f5f9; color: #64748b; }
         #diagnostic-section .d-chip.live { background: #d1fae5; color: #047857; }
         #diagnostic-section .d-chip.draft { background: #f1f5f9; color: #475569; }
@@ -546,8 +546,8 @@
             gap: 0.45rem;
             padding: 0.55rem;
             border-radius: 0.5rem;
-            background: #eff6ff;
-            border: 1px solid #bfdbfe;
+            background: #f6f2f8;
+            border: 1px solid #d9cce3;
         }
         #adminDiagReviewModal .d-bank-edit-hr {
             border: none;
@@ -707,7 +707,7 @@
                         <input id="adminDiagTargetFiles" type="file" accept=".pdf,application/pdf" multiple
                             onchange="updateAdminDiagTargetFileList()">
                     </label>
-                    <p id="adminDiagTargetFileCount" class="text-xs font-semibold text-[#1a56db] mt-1.5" style="display:none;"></p>
+                    <p id="adminDiagTargetFileCount" class="text-xs font-semibold text-[#5f3c76] mt-1.5" style="display:none;"></p>
                     <ul id="adminDiagTargetFileList" class="d-file-list"></ul>
                 </div>
 
