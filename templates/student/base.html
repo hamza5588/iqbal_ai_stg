@@ -62,11 +62,11 @@
       username: {{ (session.get('username') or 'Student') | tojson }},
       onboarding: {{ (lms_onboarding or {}) | tojson }},
       icons: {
-        diagnostic: {{ url_for('static', filename='student/icons/diagnostic.png') | tojson }},
-        learningPath: {{ url_for('static', filename='student/icons/my-learning-path.png') | tojson }},
-        classes: {{ url_for('static', filename='student/icons/classes.png') | tojson }},
-        tutor: {{ url_for('static', filename='student/icons/ai-tutor.png') | tojson }},
-        chatBot: {{ url_for('static', filename='student/icons/ai-chat-bot.png') | tojson }}
+        diagnostic: {{ (url_for('static', filename='student/icons/diagnostic.png') ~ '?v=me1209') | tojson }},
+        learningPath: {{ (url_for('static', filename='student/icons/my-learning-path.png') ~ '?v=me1209') | tojson }},
+        classes: {{ (url_for('static', filename='student/icons/classes.png') ~ '?v=me1209') | tojson }},
+        tutor: {{ (url_for('static', filename='student/icons/ai-tutor.png') ~ '?v=me1209') | tojson }},
+        chatBot: {{ (url_for('static', filename='student/icons/ai-chat-bot.png') ~ '?v=me1209') | tojson }}
       }
     };
   </script>
