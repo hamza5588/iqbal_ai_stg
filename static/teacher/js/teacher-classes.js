@@ -17,6 +17,7 @@
     selected: {},
     quizzes: [],
     anaAid: null,      // Quiz Analysis sub-tab: selected assignment id
+    studyTime: null,   // GET /classes/:id/study-time → { sid: row }, null while loading / unavailable
     panel: null,       // { sid, kind } - the one open per-student progress panel
     topicCache: {},
     charts: [],
@@ -238,6 +239,7 @@
       state.selected = {};
       state.quizzes = [];
       state.anaAid = null;
+      state.studyTime = null;
       state.panel = null;
       state.topicCache = {};
       destroyCharts();
@@ -252,12 +254,20 @@
         lmsApi('/api/lms/classes/' + classId + '/students'),
         lmsApi('/api/lms/classes/' + classId + '/eligible-students'),
         // only feeds the Status column ("Not attempted" needs to know about submitted quizzes)
-        lmsApi('/api/lms/classes/' + classId + '/analytics/quizzes').catch(function () { return []; })
+        lmsApi('/api/lms/classes/' + classId + '/analytics/quizzes').catch(function () { return []; }),
+        // Study time column / panel; a failure only hides that data
+        lmsApi('/api/lms/classes/' + classId + '/study-time').catch(function () { return null; })
       ]);
       if (state.expandedId !== classId) return;
       state.roster = r[0] || [];
       state.eligible = r[1] || [];
       state.quizzes = r[2] || [];
+      state.studyTime = null;
+      if (r[3] && r[3].students) {
+        state.studyTime = {};
+        r[3].students.forEach(function (x) { state.studyTime[x.student_id] = x; });
+        state.studyNote = r[3].tracking_note || '';
+      }
       state.topicCache = {};
       var c = state.classes.find(function (x) { return x.id === classId; });
       if (c && c.student_count !== state.roster.length) {
@@ -339,7 +349,8 @@
   var PANELS = {
     diagnostic: { label: 'Diagnostic Progress', icon: 'fa-clipboard-check' },
     quiz: { label: 'Quiz Progress', icon: 'fa-list-check' },
-    graph: { label: 'Graph', icon: 'fa-chart-line' }
+    graph: { label: 'Graph', icon: 'fa-chart-line' },
+    study: { label: 'Study Time', icon: 'fa-clock' }
   };
 
   function topicSeries(studentId) {
@@ -389,7 +400,7 @@
       var sid = s.student_id;
       var st = studentStatus(s);
       var isOpen = open && open.sid === sid;
-      var btns = Object.keys(PANELS).map(function (kind) {
+      var btns = Object.keys(PANELS).filter(function (k) { return k !== 'study'; }).map(function (kind) {
         var on = isOpen && open.kind === kind;
         return '<button type="button" class="td-btn td-btn-outline-blue td-btn-sm' + (on ? ' td-btn-on' : '') + '" aria-expanded="' + !!on + '" data-testid="roster-' + kind + '" ' +
           'onclick="tdClasses.openPanel(' + sid + ', \'' + kind + '\')"><i class="fas ' + PANELS[kind].icon + '"></i> ' + PANELS[kind].label + '</button>';
@@ -398,12 +409,113 @@
         '<td>' + U.esc(s.grade_label || '—') + '</td>' +
         '<td>' + U.progress(s.overall_progress, st === 'needs_help' ? 'red' : '') + '</td>' +
         '<td>' + STATUS_BADGE[st] + '</td>' +
+        '<td>' + studyCell(sid) + '</td>' +
         '<td><div class="td-row-actions">' + btns +
         '<button type="button" class="td-btn td-btn-danger-outline td-btn-sm" onclick="tdClasses.removeStudent(' + sid + ')">Remove</button></div></td></tr>' +
-        (isOpen ? '<tr><td colspan="5" class="td-detail-cell"><div class="td-roster-panel" id="tdRosterPanel-' + sid + '"><div class="td-empty" style="padding:20px;"><div class="td-spinner"></div></div></div></td></tr>' : '');
+        (isOpen ? '<tr><td colspan="6" class="td-detail-cell"><div class="td-roster-panel" id="tdRosterPanel-' + sid + '"><div class="td-empty" style="padding:20px;"><div class="td-spinner"></div></div></div></td></tr>' : '');
     }).join('');
     if (open) fillPanel(open.sid, open.kind);
   }
+
+  /* ── Study time: Learning Chat + AI Guided Practice (GET /classes/:id/study-time) ──
+     Roster column shows the total; the Study Time panel breaks it down per feature
+     with the latest sessions of both, newest first. */
+  var STUDY_FEATURES = [
+    { key: 'learning_chat', label: 'Learning Chat', icon: 'fa-comments', tone: 'lc' },
+    { key: 'ai_guided_practice', label: 'AI Guided Practice', icon: 'fa-robot', tone: 'gp' }
+  ];
+
+  function fmtStudy(sec) {
+    sec = Math.round(Number(sec) || 0);
+    if (!sec) return '0m';
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    if (h) return h + 'h ' + (m < 10 ? '0' : '') + m + 'm';
+    if (m) return m + 'm' + (m < 10 && s ? ' ' + s + 's' : '');
+    return s + 's';
+  }
+  function fmtAgo(iso) {
+    if (!iso) return 'Never';
+    var d = new Date(iso.indexOf('Z') < 0 && iso.indexOf('+') < 0 ? iso + 'Z' : iso);
+    if (isNaN(d.getTime())) return '—';
+    var days = Math.floor((Date.now() - d.getTime()) / 86400000);
+    if (days <= 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+    if (days < 7) return days + ' days ago';
+    return fmtDate(iso);
+  }
+  // For "Last active …" inside a sentence: lower-case the relative words, keep dates as they are.
+  function agoInline(iso) {
+    var t = fmtAgo(iso);
+    return /^(Today|Yesterday|Never|\d+ days ago)$/.test(t) ? t.toLowerCase() : 'on ' + t;
+  }
+
+  function studyCell(sid) {
+    if (state.studyTime == null) return '<span class="td-desc">—</span>';
+    var r = state.studyTime[sid];
+    if (!r || !r.total_seconds) {
+      return '<button type="button" class="td-st-cell td-st-none" onclick="tdClasses.openPanel(' + sid + ', \'study\')">No practice yet</button>';
+    }
+    return '<button type="button" class="td-st-cell" title="Open Study Time" onclick="tdClasses.openPanel(' + sid + ', \'study\')">' +
+      '<b>' + fmtStudy(r.total_seconds) + '</b>' +
+      '<small>' + (r.last7_seconds ? fmtStudy(r.last7_seconds) + ' this week' : 'Last active ' + agoInline(r.last_active)) + '</small></button>';
+  }
+
+  function panelHead(sid, kind, name) {
+    return '<div class="td-panel-head"><h4><i class="fas ' + PANELS[kind].icon + '" style="color:var(--td-blue-700);"></i> ' +
+      PANELS[kind].label + ' — ' + U.esc(name) + '</h4>' +
+      '<button type="button" class="td-btn td-btn-outline-blue td-btn-sm" onclick="tdClasses.openPanel(' + sid + ', \'' + kind + '\')">Close</button></div>';
+  }
+
+  function studyHtml(sid) {
+    if (state.studyTime == null) {
+      return '<div class="td-empty" style="padding:18px;"><p>Study time could not be loaded. Reopen the class to try again.</p></div>';
+    }
+    var r = state.studyTime[sid] || {};
+    var total = r.total_seconds || 0;
+    var feats = STUDY_FEATURES.map(function (f) { return Object.assign({ data: r[f.key] || {} }, f); });
+    if (!total && !feats.some(function (f) { return f.data.sessions; })) {
+      return '<div class="td-st-empty"><i class="far fa-clock"></i><b>No practice yet</b>' +
+        '<p>This student has not worked in Learning Chat or AI Guided Practice.</p></div>';
+    }
+    var split = total ? '<div class="td-st-split" aria-hidden="true">' + feats.map(function (f) {
+      var w = 100 * (f.data.total_seconds || 0) / total;
+      return w ? '<span class="td-st-' + f.tone + '" style="width:' + w.toFixed(1) + '%"></span>' : '';
+    }).join('') + '</div>' : '';
+    var hero = '<div class="td-st-hero"><div><span class="td-desc">Total study time</span><b>' + fmtStudy(total) + '</b></div>' +
+      '<div><span class="td-desc">Last 7 days</span><b>' + fmtStudy(r.last7_seconds) + '</b></div>' +
+      '<div><span class="td-desc">Last active</span><b>' + U.esc(fmtAgo(r.last_active)) + '</b></div>' + split + '</div>';
+    var cards = feats.map(function (f) {
+      var d = f.data;
+      var share = total ? Math.round(100 * (d.total_seconds || 0) / total) : 0;
+      var avg = d.questions && d.total_seconds ? fmtStudy(Math.round(d.total_seconds / Math.max(1, d.questions - (d.untimed_questions || 0)))) : '—';
+      return '<section class="td-st-card td-st-card-' + f.tone + '"><header><span class="td-st-ic"><i class="fas ' + f.icon + '"></i></span>' +
+        '<div><h5>' + f.label + '</h5><small class="td-desc">' + (total ? share + '% of study time' : 'No timed work yet') + '</small></div>' +
+        '<b class="td-st-big">' + fmtStudy(d.total_seconds) + '</b></header>' +
+        '<dl class="td-st-stats"><div><dt>This week</dt><dd>' + fmtStudy(d.last7_seconds) + '</dd></div>' +
+        '<div><dt>Sessions</dt><dd>' + (d.sessions || 0) + '</dd></div>' +
+        '<div><dt>Questions</dt><dd>' + (d.questions || 0) + '</dd></div>' +
+        '<div><dt>Avg / question</dt><dd>' + avg + '</dd></div></dl>' +
+        '<p class="td-st-foot"><i class="far fa-clock"></i> Last active ' + U.esc(agoInline(d.last_active)) +
+        (d.untimed_questions ? ' · <span title="' + U.esc(state.studyNote || '') + '">' + d.untimed_questions + ' older question' + (d.untimed_questions === 1 ? '' : 's') + ' without time</span>' : '') +
+        '</p></section>';
+    }).join('');
+    var recent = [];
+    feats.forEach(function (f) { (f.data.recent || []).forEach(function (x) { recent.push(Object.assign({ f: f }, x)); }); });
+    recent.sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    var rows = recent.slice(0, 8).map(function (x) {
+      var acc = x.questions ? Math.round(100 * x.correct / x.questions) : null;
+      return '<tr><td><span class="td-st-tag td-st-tag-' + x.f.tone + '"><i class="fas ' + x.f.icon + '"></i> ' + x.f.label + '</span></td>' +
+        '<td>' + U.esc(x.title || '') + '</td><td>' + U.esc(fmtDate(x.date)) + '</td>' +
+        '<td>' + x.questions + (acc != null ? ' <span class="td-desc">(' + acc + '% correct)</span>' : '') + '</td>' +
+        '<td><b>' + (x.seconds ? fmtStudy(x.seconds) : '<span class="td-desc" title="Not timed">—</span>') + '</b></td></tr>';
+    }).join('');
+    return '<div class="td-st">' + hero + '<div class="td-st-cards">' + cards + '</div>' +
+      (rows ? '<div class="td-st-recent"><h5>Recent sessions</h5><div class="td-table-wrap"><table class="td-data">' +
+        '<thead><tr><th>Where</th><th>Topic</th><th>Date</th><th>Questions</th><th>Time</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' : '') +
+      '<p class="td-desc td-st-note"><i class="fas fa-circle-info"></i> Active time on questions only: the timer pauses when the student leaves the tab. ' +
+      U.esc(state.studyNote || '') + '</p></div>';
+  }
+
 
   function openPanel(sid, kind) {
     var same = state.panel && state.panel.sid === sid && state.panel.kind === kind;
@@ -414,6 +526,11 @@
   async function fillPanel(sid, kind) {
     var student = state.roster.find(function (s) { return s.student_id === sid; });
     var name = student ? U.studentName(student) : 'Student';
+    if (kind === 'study') {
+      var sel = $('tdRosterPanel-' + sid);
+      if (sel) sel.innerHTML = panelHead(sid, kind, name) + studyHtml(sid);
+      return;
+    }
     var topics;
     try { topics = await topicSeries(sid); } catch (err) {
       var errEl = $('tdRosterPanel-' + sid);

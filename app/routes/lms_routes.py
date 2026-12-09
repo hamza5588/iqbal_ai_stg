@@ -2135,6 +2135,21 @@ def quiz_class_assignments(quiz_id: int):
     return json_success(quiz_analytics_service.list_quiz_class_assignments(quiz_id, _current_user_id()))
 
 
+@bp.route("/classes/<int:class_id>/study-time", methods=["GET"])
+@login_required
+def class_study_time(class_id: int):
+    """Teacher Classes -> Roster: Learning Chat and AI Guided Practice time per student."""
+    denied = _require_permission(Permissions.VIEW_CLASS_PERFORMANCE)
+    if denied:
+        return denied
+    from app.services.lms import study_time_service
+
+    try:
+        return json_success(study_time_service.get_class_study_time(class_id, _current_user_id()))
+    except LMSValidationError as e:
+        return json_error(str(e), code="forbidden", status=403)
+
+
 @bp.route("/students/me/attempts", methods=["GET"])
 @login_required
 def my_attempts():
