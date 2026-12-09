@@ -39,7 +39,7 @@
   font-family: "Poppins", "Rubik", "Segoe UI", system-ui, sans-serif;
   font-weight: 800;
   font-size: calc(var(--sb-h) * 0.43);
-  letter-spacing: 0.055em;
+  letter-spacing: 0.01em;
   color: var(--sb-green);
   white-space: nowrap;
 }
