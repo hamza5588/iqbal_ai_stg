@@ -16,15 +16,15 @@
         <label class="ad-field">Student<input type="text" id="usage-search" maxlength="255" placeholder="Search student name"></label>
         <button type="submit" class="ad-btn ad-btn-outline">Apply filters</button>
     </form>
-    <p class="ad-help">Pakistan time · Select up to 31 days. Counts time using a visible tutor panel and pauses after 2 minutes without activity.</p>
+    <p class="ad-help">Pakistan time · Select up to 31 days. Counts time using a visible tutor panel and pauses after 2 minutes without activity. Total time adds Learning Chat and AI Guided Practice time.</p>
     <p id="usage-coverage" class="ad-help"></p>
     <p id="usage-error" class="ad-status-line" role="alert"></p>
     <div class="ad-note" id="usage-summary" aria-live="polite">Loading usage…</div>
     <div class="ad-card ad-card-flush" style="margin-top:16px">
         <div class="ad-table-scroll">
             <table class="ad-table">
-                <thead><tr><th>Date</th><th>Student Name</th><th>School Name</th><th>AI Tutor Time</th><th>Coverage</th></tr></thead>
-                <tbody id="usage-tbody"><tr><td colspan="5">Loading…</td></tr></tbody>
+                <thead><tr><th>Date</th><th>Student Name</th><th>School Name</th><th>AI Tutor Time</th><th>Learning Chat Time</th><th>AI Guided Practice Time</th><th>Total Time on IqbalAI</th><th>Coverage</th></tr></thead>
+                <tbody id="usage-tbody"><tr><td colspan="8">Loading…</td></tr></tbody>
             </table>
         </div>
         <div id="usage-pagination" class="ad-card-foot"></div>

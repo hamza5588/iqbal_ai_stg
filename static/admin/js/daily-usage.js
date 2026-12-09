@@ -65,7 +65,7 @@
     query.set('page', page);
     document.getElementById('usage-error').textContent = '';
     document.getElementById('usage-summary').textContent = 'Loading usage…';
-    document.getElementById('usage-tbody').innerHTML = '<tr><td colspan="5">Loading…</td></tr>';
+    document.getElementById('usage-tbody').innerHTML = '<tr><td colspan="8">Loading…</td></tr>';
     document.getElementById('usage-pagination').innerHTML = '';
     try {
       const response = await fetch('/admin/daily-usage?' + query, { cache: 'no-store' });
@@ -74,19 +74,19 @@
       if (!response.ok || !data.success) throw new Error(data.error || 'Unable to load daily usage.');
       syncSchoolOptions(data.schools);
       updateSchoolLabel();
-      document.getElementById('usage-summary').textContent = data.active_students + ' active students · ' + duration(data.total_active_seconds) + ' total tutor time · ' + data.student_count + ' students';
+      document.getElementById('usage-summary').textContent = data.active_students + ' active students · ' + duration(data.total_active_seconds) + ' total tutor time · ' + duration(data.total_seconds || 0) + ' total time on IqbalAI · ' + data.student_count + ' students';
       document.getElementById('usage-coverage').textContent = data.tracking_started_at
         ? 'Tracking started ' + new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(data.tracking_started_at)) + ' PKT. Earlier dates are not tracked; the first day is partial.'
         : 'Tracking has not started yet.';
       document.getElementById('usage-tbody').innerHTML = data.rows.length ? data.rows.map(row =>
-        '<tr><td>' + adEsc(row.date) + '</td><td>' + adEsc(row.student_name) + '</td><td>' + adEsc(row.school_name) + '</td><td>' + duration(row.active_seconds) + '</td><td>' + adEsc(row.coverage) + '</td></tr>'
-      ).join('') : adEmptyRow(5, 'No students found', 'Try other schools or another date range.');
+        '<tr><td>' + adEsc(row.date) + '</td><td>' + adEsc(row.student_name) + '</td><td>' + adEsc(row.school_name) + '</td><td>' + duration(row.active_seconds) + '</td><td>' + duration(row.learning_chat_seconds || 0) + '</td><td>' + duration(row.ai_guided_practice_seconds || 0) + '</td><td><strong>' + duration(row.total_seconds || 0) + '</strong></td><td>' + adEsc(row.coverage) + '</td></tr>'
+      ).join('') : adEmptyRow(8,'No students found', 'Try other schools or another date range.');
       renderPagination('usage-pagination', data, window.loadDailyUsage);
     } catch (error) {
       if (requestSequence !== sequence) return;
       document.getElementById('usage-error').textContent = error.message;
       document.getElementById('usage-summary').textContent = 'Usage could not be loaded.';
-      document.getElementById('usage-tbody').innerHTML = '<tr><td colspan="5">Apply filters to try again.</td></tr>';
+      document.getElementById('usage-tbody').innerHTML = '<tr><td colspan="8">Apply filters to try again.</td></tr>';
     }
   };
   window.downloadDailyUsage = async function () {

@@ -18,6 +18,8 @@ tree = ast.parse((ROOT/'app/services/tutor_usage_service.py').read_text(encoding
 tree.body = [n for n in tree.body if not (isinstance(n, ast.ImportFrom) and (n.module or '').startswith('app.'))]
 service = {name: getattr(models, name) for name in ['User', 'TutorUsageSession', 'TutorDailyUsage', 'SystemSettings']}
 exec(compile(tree, 'tutor_usage_service.py', 'exec'), service)
+# The LMS tables live on the app's Base, not these isolated models; stub per test.
+service['load_activity_seconds'] = lambda db, query, start, end: {}
 NOW = datetime(2026, 10, 22, 10)
 
 
@@ -126,7 +128,8 @@ def test_report_has_zero_users_coverage_filters_and_no_chat_fields(db):
     assert report['total'] == 4 and report['active_students'] == 1
     assert [r['active_seconds'] for r in report['rows']] == [None, None, 15, 0]
     assert [r['coverage'] for r in report['rows']] == ['Not tracked','Not tracked','Partial day','Partial day']
-    assert set(report['rows'][0]) == {'date','student_id','student_name','school_name','active_seconds','coverage'}
+    assert set(report['rows'][0]) == {'date','student_id','student_name','school_name','active_seconds','coverage',
+                                      'learning_chat_seconds','ai_guided_practice_seconds','total_seconds'}
     filtered = service['daily_report'](db, {'school':'School A'}, NOW)
     assert len(filtered['rows']) == 1 and filtered['total_active_seconds'] == 15
     assert service['daily_report'](db, {'search':'%'}, NOW)['total'] == 0
@@ -166,8 +169,26 @@ def test_real_excel_numeric_time_and_formula_safe_names(db):
     assert sheet['C2'].data_type == 's' and sheet['C2'].value.startswith('=')
     assert sheet['E2'].value == timedelta(seconds=15)
     assert sheet['F2'].value == 0.25
-    assert sheet.max_column == 7 and sheet.max_row == 2
+    assert sheet.max_column == 11 and sheet.max_row == 2
     assert workbook.sheetnames == ['Daily Usage', 'Report Info']
+
+
+def test_total_time_adds_learning_chat_and_ai_guided_practice(db, monkeypatch):
+    from datetime import date
+    token = str(uuid4())
+    heartbeat(db, token, 1, 0, 0)
+    heartbeat(db, token, 2, 15000, 15)
+    monkeypatch.setitem(service, 'load_activity_seconds', lambda *a: {
+        (1, date(2026, 10, 22)): {'learning_chat': 120, 'ai_guided_practice': 300},
+        (2, date(2026, 10, 21)): {'learning_chat': 60, 'ai_guided_practice': 0}})
+    report = service['daily_report'](db, {'start': '2026-10-21', 'end': '2026-10-22'}, NOW)
+    got = [(r['date'], r['student_id'], r['active_seconds'], r['learning_chat_seconds'],
+            r['ai_guided_practice_seconds'], r['total_seconds']) for r in report['rows']]
+    assert got == [('2026-10-21', 1, None, 0, 0, 0), ('2026-10-21', 2, None, 60, 0, 60),
+                   ('2026-10-22', 1, 15, 120, 300, 435), ('2026-10-22', 2, 0, 0, 0, 0)]
+    assert report['total_seconds'] == 495 and report['active_students'] == 2 and report['total_active_seconds'] == 15
+    sheet = load_workbook(service['build_workbook'](report))['Daily Usage']
+    assert [c.value for c in sheet[4]][7:] == [timedelta(seconds=120), timedelta(seconds=300), timedelta(seconds=435), 7.25]
 
 
 def test_tracking_start_survives_repeated_initialization(db):

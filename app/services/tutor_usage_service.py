@@ -103,6 +103,44 @@ def selected_schools(params):
     return names
 
 
+def load_activity_seconds(db, student_query, start, end):
+    """(user_id, local day) -> Learning Chat / AI Guided Practice seconds, from the dwell those
+    features already store. Learning Chat keeps no per-question timestamp, so a chat session
+    counts on the Pakistan day it was last updated."""
+    from app.models.lms_models import AIGPSession, AIGPSessionItem, DeficiencyChatSession, GuidedPracticeAttempt
+    from app.services.lms.time_tracking_service import learning_chat_session_timing
+
+    def utc(day):
+        return datetime.combine(day, time.min, REPORT_ZONE).astimezone(timezone.utc).replace(tzinfo=None)
+
+    low, high, ids, out = utc(start), utc(end + timedelta(days=1)), student_query.with_entities(User.id), {}
+
+    def add(user_id, when, kind, seconds):
+        try:
+            seconds = max(0, int(seconds or 0))
+        except (TypeError, ValueError):
+            return
+        if seconds and when is not None:
+            day = when.replace(tzinfo=timezone.utc).astimezone(REPORT_ZONE).date()
+            out.setdefault((user_id, day), {'learning_chat': 0, 'ai_guided_practice': 0})[kind] += seconds
+
+    chats = db.query(DeficiencyChatSession).filter(
+        DeficiencyChatSession.student_id.in_(ids),
+        DeficiencyChatSession.updated_at >= low, DeficiencyChatSession.updated_at < high)
+    for chat in chats:
+        add(chat.student_id, chat.updated_at, 'learning_chat', learning_chat_session_timing(chat)['total_time_spent_seconds'])
+    bank = db.query(GuidedPracticeAttempt.student_id, GuidedPracticeAttempt.answered_at, GuidedPracticeAttempt.time_spent_seconds).filter(
+        GuidedPracticeAttempt.student_id.in_(ids),
+        GuidedPracticeAttempt.answered_at >= low, GuidedPracticeAttempt.answered_at < high)
+    aigp = db.query(AIGPSession.student_id, AIGPSessionItem.answered_at, AIGPSessionItem.time_spent_seconds).join(
+        AIGPSessionItem, AIGPSessionItem.session_id == AIGPSession.id).filter(
+        AIGPSession.student_id.in_(ids),
+        AIGPSessionItem.answered_at >= low, AIGPSessionItem.answered_at < high)
+    for user_id, when, seconds in list(bank) + list(aigp):
+        add(user_id, when, 'ai_guided_practice', seconds)
+    return out
+
+
 def daily_report(db, params, now=None):
     start, end = parse_window(params, now)
     setting = db.query(SystemSettings).filter(SystemSettings.key == START_KEY).first()
@@ -124,7 +162,8 @@ def daily_report(db, params, now=None):
     # Filtering via a subquery avoids a parameter for every student in a large school.
     usage = usage.filter(TutorDailyUsage.user_id.in_(query.with_entities(User.id)))
     totals = {(u.user_id, u.usage_date): u.active_ms for u in usage}
-    rows, active_ids, total_ms = [], set(), 0
+    activity = load_activity_seconds(db, query, start, end)
+    rows, active_ids, total_ms, grand_total = [], set(), 0, 0
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
         for student in students:
@@ -134,19 +173,28 @@ def daily_report(db, params, now=None):
             tracked = start_day is not None and day >= start_day
             ms = totals.get((student.id, day), 0) if tracked else None
             coverage = 'Not tracked' if not tracked else ('Partial day' if day == start_day else 'Tracked')
+            extra = activity.get((student.id, day), {})
+            chat_s, practice_s = extra.get('learning_chat', 0), extra.get('ai_guided_practice', 0)
+            day_total = (ms or 0) // 1000 + chat_s + practice_s
             rows.append({'date': day.isoformat(), 'student_id': student.id,
                          'student_name': student.full_name or student.username,
                          'school_name': student.school_name or 'Not provided',
                          'active_seconds': ms // 1000 if ms is not None else None,
-                         'coverage': coverage})
+                         'coverage': coverage,
+                         'learning_chat_seconds': chat_s,
+                         'ai_guided_practice_seconds': practice_s,
+                         'total_seconds': day_total})
             if ms:
                 total_ms += ms
+            if day_total:
+                grand_total += day_total
                 active_ids.add(student.id)
     schools = [name for (name,) in db.query(User.school_name).filter(User.role == 'student', User.school_name.isnot(None), User.school_name != '').distinct().order_by(User.school_name)]
     return {'rows': rows, 'start': start.isoformat(), 'end': end.isoformat(), 'timezone': 'Asia/Karachi',
             'tracking_started_at': started.isoformat() + 'Z' if started else None,
             'schools': schools, 'selected_schools': schools_selected, 'total': len(rows), 'student_count': len(ids),
-            'active_students': len(active_ids), 'total_active_seconds': total_ms // 1000}
+            'active_students': len(active_ids), 'total_active_seconds': total_ms // 1000,
+            'total_seconds': grand_total}
 
 
 def build_workbook(report):
@@ -157,17 +205,23 @@ def build_workbook(report):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'Daily Usage'
-    sheet.append(['Date', 'Student ID', 'Student Name', 'School Name', 'AI Tutor Time', 'Active Minutes', 'Coverage'])
+    sheet.append(['Date', 'Student ID', 'Student Name', 'School Name', 'AI Tutor Time', 'Active Minutes', 'Coverage',
+                  'Learning Chat Time', 'AI Guided Practice Time', 'Total Time on IqbalAI', 'Total Minutes'])
     for row in report['rows']:
         seconds = row['active_seconds']
+        total = row.get('total_seconds', 0)
         sheet.append([date.fromisoformat(row['date']), row['student_id'], row['student_name'], row['school_name'],
                       timedelta(seconds=seconds) if seconds is not None else None,
-                      round(seconds / 60, 2) if seconds is not None else None, row['coverage']])
+                      round(seconds / 60, 2) if seconds is not None else None, row['coverage'],
+                      timedelta(seconds=row.get('learning_chat_seconds', 0)),
+                      timedelta(seconds=row.get('ai_guided_practice_seconds', 0)),
+                      timedelta(seconds=total), round(total / 60, 2)])
         sheet.cell(sheet.max_row, 1).number_format = 'yyyy-mm-dd'
-        sheet.cell(sheet.max_row, 5).number_format = '[h]:mm:ss'
+        for col in (5, 8, 9, 10):
+            sheet.cell(sheet.max_row, col).number_format = '[h]:mm:ss'
     sheet.freeze_panes = 'A2'
     sheet.auto_filter.ref = sheet.dimensions
-    for col, width in enumerate([14, 14, 30, 26, 20, 18, 18], start=1):
+    for col, width in enumerate([14, 14, 30, 26, 20, 18, 18, 20, 24, 22, 16], start=1):
         sheet.column_dimensions[get_column_letter(col)].width = width
     for cell in sheet[1]:
         cell.font = Font(bold=True, color='FFFFFF')
@@ -178,6 +232,8 @@ def build_workbook(report):
                        ('Tracking started (UTC)', report['tracking_started_at'] or 'Not started'),
                        ('Measurement', 'Visible, focused tutor panel after interaction; pauses after 2 minutes idle.'),
                        ('Coverage', 'The first tracking day is partial. Earlier dates are not tracked.'),
+                       ('Learning Chat / AI Guided Practice', 'Time saved per question by those features. A Learning Chat session counts on the day it was last updated.'),
+                       ('Total Time on IqbalAI', 'AI Tutor + Learning Chat + AI Guided Practice for that day.'),
                        ('Offline', 'Offline time is excluded. Closing a disconnected tab may lose its last unsent interval.')]:
         info.append([key, value])
     info.column_dimensions['A'].width = 28
