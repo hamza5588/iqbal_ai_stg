@@ -1925,6 +1925,13 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
     if not item:
         raise LMSNotFoundError("Question not found in this session")
     history = _tutor_messages(session.id, item.position).get(item.position, [])
+    # Language chosen on any earlier question of this session carries over (oldest -> newest).
+    session_language = tutor_text.reply_language(None, [
+        {"role": "user", "content": content}
+        for (content,) in db.query(AIGPTutorMessage.content)
+        .filter(AIGPTutorMessage.session_id == session.id, AIGPTutorMessage.role == "user")
+        .order_by(AIGPTutorMessage.id)
+    ])
     if sum(1 for m in history if m["role"] == "user") >= TUTOR_MAX_TURNS_PER_QUESTION:
         raise LMSValidationError("You have asked a lot about this question - try the next one, or finish the session.")
 
@@ -1962,6 +1969,7 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
         message=message,
         solved=answered,
         history=history,
+        default_language=session_language,
     )
     if answered_wrong:
         # Live QA: the solved-mode rules made the tutor praise a WRONG pick ("Yes - C is right").
@@ -1987,11 +1995,11 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
             logger.warning("Tutor leak-rewrite failed: %s", exc)
             reply = ""
         if not (reply or "").strip() or _reveals_current_mcq_answer(reply, current_q):
-            reply = tutor_text.answer_guard_reply(message, history)
+            reply = tutor_text.answer_guard_reply(message, history, session_language)
     cleaned = (reply or "").strip()
     if cleaned.startswith(tutor_service.DEFICIENCY_OFF_TOPIC_TAG):
         cleaned = cleaned[len(tutor_service.DEFICIENCY_OFF_TOPIC_TAG):].strip() or tutor_service.DEFICIENCY_OFF_TOPIC_REFUSE
-    reply = cleaned or tutor_text.answer_guard_reply(message, history)
+    reply = cleaned or tutor_text.answer_guard_reply(message, history, session_language)
     db.add(AIGPTutorMessage(session_id=session.id, position=item.position, role="user", content=message))
     db.add(AIGPTutorMessage(session_id=session.id, position=item.position, role="assistant", content=reply))
     db.commit()

@@ -22,6 +22,8 @@ _WANTS_URDU_RE = re.compile(
     r"\burdu\b|اردو|\burdo\b", re.I
 )
 _WANTS_ENGLISH_RE = re.compile(r"\benglish\b|\bangrezi\b|انگریزی|انگلش", re.I)
+# DIL students write "in roman", "roman english", "Roman ursu" for Roman Urdu; "roman numerals" is maths.
+_WANTS_ROMAN_RE = re.compile(r"\broman\b(?!\s*numer)", re.I)
 # Common Roman-Urdu words; two or more distinct hits = the student writes Roman Urdu.
 _ROMAN_URDU_WORDS = {
     "kya", "kia", "hai", "hain", "nahi", "nahin", "mujhe", "muje", "samajh", "samjh", "samaj",
@@ -47,6 +49,8 @@ def _message_language(text: Optional[str]) -> Optional[str]:
     t = (text or "").strip()
     if not t:
         return None
+    if _WANTS_ROMAN_RE.search(t):
+        return "roman_urdu"
     wants_en = bool(_WANTS_ENGLISH_RE.search(t))
     wants_ur = bool(_WANTS_URDU_RE.search(t))
     if wants_en and not wants_ur:
@@ -62,12 +66,15 @@ def _message_language(text: Optional[str]) -> Optional[str]:
     return None
 
 
-def reply_language(message: Optional[str], history: Optional[Iterable[Dict[str, str]]] = None) -> str:
+def reply_language(message: Optional[str], history: Optional[Iterable[Dict[str, str]]] = None,
+                   default: Optional[str] = None) -> str:
     """'urdu' | 'roman_urdu' | 'english' for the next tutor reply.
 
     The latest message wins when it states or shows a language; otherwise the last
     language the student chose stays (DIL: after "explain it in urdu", tapping the
     English "Simpler words" chip must not switch the tutor back to English).
+    ``default`` is the language chosen on an earlier question of the same session
+    (DIL 09-12-2026: the next question's chips/kickoff fell back to English).
     """
     lang = _message_language(message)
     if lang:
@@ -78,7 +85,7 @@ def reply_language(message: Optional[str], history: Optional[Iterable[Dict[str, 
         lang = _message_language(turn.get("content"))
         if lang:
             return lang
-    return "english"
+    return default if default in ("urdu", "roman_urdu", "english") else "english"
 
 
 LANGUAGE_RULES = {
@@ -385,9 +392,10 @@ ANSWER_GUARD_REPLIES = {
 }
 
 
-def answer_guard_reply(message: Optional[str], history: Optional[Iterable[Dict[str, str]]] = None) -> str:
+def answer_guard_reply(message: Optional[str], history: Optional[Iterable[Dict[str, str]]] = None,
+                       default: Optional[str] = None) -> str:
     """The last-resort "won't name the answer" reply, in the student's language."""
-    return ANSWER_GUARD_REPLIES[reply_language(message, history)]
+    return ANSWER_GUARD_REPLIES[reply_language(message, history, default)]
 
 
 _REFUSAL_RE = re.compile(

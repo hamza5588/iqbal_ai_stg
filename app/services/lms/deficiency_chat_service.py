@@ -2079,13 +2079,11 @@ def get_session(session_id: int, student_id: int) -> dict:
 
 
 def _reset_tutor_state(session: DeficiencyChatSession) -> None:
-    session.chat_history_json = json.dumps(
-        {
-            "question_index": session.current_index,
-            "messages": [],
-        },
-        ensure_ascii=False,
-    )
+    state = {"question_index": session.current_index, "messages": []}
+    lang = _load_tutor_state(session).get("lang")
+    if lang:
+        state["lang"] = lang  # the student's language survives moving to the next question
+    session.chat_history_json = json.dumps(state, ensure_ascii=False)
 
 
 def _merge_question_dwell(q: dict, time_spent_seconds) -> None:
@@ -2245,22 +2243,27 @@ def _load_tutor_state(session: DeficiencyChatSession) -> dict:
         raw = {}
     if isinstance(raw, list):
         raw = {"question_index": session.current_index, "messages": raw}
+    if not isinstance(raw, dict):
+        raw = {}
+    # Session-wide reply language ("urdu" / "roman_urdu" / "english"), kept across questions.
+    lang = raw.get("lang") if raw.get("lang") in ("urdu", "roman_urdu", "english") else None
     if raw.get("question_index") != session.current_index:
-        return {"question_index": session.current_index, "messages": []}
+        return {"question_index": session.current_index, "messages": [], "lang": lang}
     return {
         "question_index": session.current_index,
         "messages": raw.get("messages") or [],
+        "lang": lang,
     }
 
 
 def _save_tutor_state(session: DeficiencyChatSession, state: dict) -> None:
-    session.chat_history_json = json.dumps(
-        {
-            "question_index": state.get("question_index", session.current_index),
-            "messages": (state.get("messages") or [])[-20:],
-        },
-        ensure_ascii=False,
-    )
+    data = {
+        "question_index": state.get("question_index", session.current_index),
+        "messages": (state.get("messages") or [])[-20:],
+    }
+    if state.get("lang"):
+        data["lang"] = state["lang"]
+    session.chat_history_json = json.dumps(data, ensure_ascii=False)
 
 
 _ANSWER_GUARD_REPLY = (
@@ -2364,6 +2367,7 @@ def explain_with_tutor(
 
     tutor_state = _load_tutor_state(session)
     history = tutor_state.get("messages") or []
+    session_language = tutor_state.get("lang")
     prior_turns = sum(1 for m in history if m.get("role") == "assistant")
     solved = bool(
         current_q
@@ -2384,6 +2388,7 @@ def explain_with_tutor(
         message=message,
         solved=solved,
         history=history,
+        default_language=session_language,
     )
     reply = tutor_service.tutor_chat(
         message,
@@ -2419,7 +2424,7 @@ def explain_with_tutor(
         if not (reply or "").strip() or _reveals_current_mcq_answer(reply, current_q):
             from app.services.lms.tutor_text import answer_guard_reply
 
-            reply = answer_guard_reply(message, history)
+            reply = answer_guard_reply(message, history, session_language)
 
     off_tag = tutor_service.DEFICIENCY_OFF_TOPIC_TAG
     refuse = tutor_service.DEFICIENCY_OFF_TOPIC_REFUSE
@@ -2432,6 +2437,9 @@ def explain_with_tutor(
         # Legacy exact-sentence refuse — keep the model's friendly redirect.
         pass
 
+    from app.services.lms.tutor_text import reply_language
+
+    tutor_state["lang"] = reply_language(message, history, session_language)
     history.append({"role": "user", "content": message})
     history.append({"role": "assistant", "content": reply})
     tutor_state["messages"] = history

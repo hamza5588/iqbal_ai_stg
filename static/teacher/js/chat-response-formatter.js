@@ -162,6 +162,7 @@
     str = str.replace(/(?<!\\[a-zA-Z]*)\[([\s\S]{1,400}?)\]/g, function (match, inner, offset, full) {
       var after = full.slice(offset + match.length, offset + match.length + 1);
       if (after === '(' || after === ':') return match;
+      if (/\$|\\\(|\\\[/.test(inner)) return match; // already-delimited math inside (see below)
       if (!_looksLikeMath(inner)) return match;
       return '\\[ ' + inner.trim() + ' \\]';
     });
@@ -170,6 +171,10 @@
     // AND '(' that's actually the argument to "\left(" / "\big(" / etc. (the exact live bug:
     // "\left(x + \frac{b}{2a}\right)" was getting mangled into "\left\(x + \frac{b}{2a}\right\)").
     str = str.replace(/(?<!\\[a-zA-Z]*)\(([^()]{1,200})\)/g, function (match, inner, offset, full) {
+      // Prose brackets around already-delimited math - "(jaise $\frac{5^a}{5^b}=5^{a-b}$)" - are
+      // not bare math: wrapping them gave "\(jaise $...$\)", i.e. italic words and visible $ signs
+      // (DIL Learning Chat, 04-12-2026).
+      if (/\$|\\\(|\\\[/.test(inner)) return match;
       if (!_looksLikeMath(inner)) return match;
       var before = full.slice(0, offset);
       if (_isInsideUnclosedFrac(before) || _isInsideMathDelim(before)) return match;

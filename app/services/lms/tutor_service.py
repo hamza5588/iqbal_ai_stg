@@ -269,10 +269,11 @@ def build_deficiency_context(
     message: Optional[str] = None,
     solved: bool = False,
     history: Optional[List[Dict[str, str]]] = None,
+    default_language: Optional[str] = None,
 ) -> str:
     parts = []
     grade_label = f"grade {grade_level}" if grade_level else "this student's grade"
-    parts.append(tutor_text.LANGUAGE_RULES[tutor_text.reply_language(message, history)])
+    parts.append(tutor_text.LANGUAGE_RULES[tutor_text.reply_language(message, history, default_language)])
     parts.append(tutor_text.MATH_FORMAT_RULE)
     parts.append(tutor_text.STUDENT_WORDING_RULE)
     if solved:
