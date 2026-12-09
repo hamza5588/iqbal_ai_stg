@@ -6704,7 +6704,7 @@ To continue your learning journey:
               ${currentLessonMarkdown.split('\n').map(line => {
               if (line.startsWith('# ')) return `<h2 style="color: #0ea5e9; font-size: 1.3rem; margin: 0.75rem 0 0.5rem 0; font-weight: 700;">${line.replace('# ', '')}</h2>`;
               if (line.startsWith('## ')) return `<h3 style="color: #0284c7; font-size: 1.1rem; margin: 0.75rem 0 0.5rem 0; font-weight: 600;">${line.replace('## ', '')}</h3>`;
-              if (line.startsWith('### ')) return `<h4 style="color: #3b82f6; font-size: 0.95rem; margin: 0.5rem 0 0.3rem 0; font-weight: 600;">${line.replace('### ', '')}</h4>`;
+              if (line.startsWith('### ')) return `<h4 style="color: #8763a3; font-size: 0.95rem; margin: 0.5rem 0 0.3rem 0; font-weight: 600;">${line.replace('### ', '')}</h4>`;
               if (line.startsWith('- ')) return `<div style="margin-left: 1.25rem; color: #374151; margin: 0.25rem 0;">• ${line.replace('- ', '')}</div>`;
               if (line.startsWith('  - ')) return `<div style="margin-left: 2.5rem; color: #6b7280; margin: 0.25rem 0; font-size: 0.95rem;">◦ ${line.replace('  - ', '')}</div>`;
               if (line.startsWith('    - ')) return `<div style="margin-left: 3.75rem; color: #9ca3af; font-size: 0.9rem; margin: 0.25rem 0;">▪ ${line.replace('    - ', '')}</div>`;
@@ -6716,7 +6716,7 @@ To continue your learning journey:
             }).join('')}
             </div>
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              <button onclick="saveLessonToMyLessons()" style="background: #3b82f6; color: white; padding: 0.5rem 1rem; border: none; border-radius: 0.375rem; cursor: pointer; font-weight: 500; font-size: 0.875rem;">
+              <button onclick="saveLessonToMyLessons()" style="background: #8763a3; color: white; padding: 0.5rem 1rem; border: none; border-radius: 0.375rem; cursor: pointer; font-weight: 500; font-size: 0.875rem;">
                 <i class="fas fa-save" style="margin-right: 0.375rem;"></i>Save
               </button>
               <button onclick="editLessonContent()" style="background: #0ea5e9; color: white; padding: 0.5rem 1rem; border: none; border-radius: 0.375rem; cursor: pointer; font-weight: 500; font-size: 0.875rem;">
@@ -6742,14 +6742,14 @@ To continue your learning journey:
             };
 
             return `
-            <div style="background: linear-gradient(135deg, #3b82f6 0%, #1a56db 100%); color: white; padding: 1rem; border-radius: 0.5rem; margin-bottom: 0.75rem;">
+            <div style="background: linear-gradient(135deg, #8763a3 0%, #5f3c76 100%); color: white; padding: 1rem; border-radius: 0.5rem; margin-bottom: 0.75rem;">
               <p style="margin: 0; font-weight: 600;"><i class="fas fa-sparkles" style="margin-right: 0.5rem;"></i>✨ Generated Lesson: ${topic}</p>
             </div>
             <div style="background: white; border: 1px solid #e5e7eb; border-radius: 0.5rem; padding: 1.25rem; margin-bottom: 1rem;">
               ${generatedLesson.split('\n').map(line => {
-              if (line.startsWith('# ')) return `<h2 style="color: #3b82f6; font-size: 1.3rem; margin: 0.75rem 0 0.5rem 0; font-weight: 700;">${line.replace('# ', '')}</h2>`;
-              if (line.startsWith('## ')) return `<h3 style="color: #1a56db; font-size: 1.1rem; margin: 0.75rem 0 0.5rem 0; font-weight: 600;">${line.replace('## ', '')}</h3>`;
-              if (line.startsWith('### ')) return `<h4 style="color: #1d4ed8; font-size: 0.95rem; margin: 0.5rem 0 0.3rem 0; font-weight: 600;">${line.replace('### ', '')}</h4>`;
+              if (line.startsWith('# ')) return `<h2 style="color: #8763a3; font-size: 1.3rem; margin: 0.75rem 0 0.5rem 0; font-weight: 700;">${line.replace('# ', '')}</h2>`;
+              if (line.startsWith('## ')) return `<h3 style="color: #5f3c76; font-size: 1.1rem; margin: 0.75rem 0 0.5rem 0; font-weight: 600;">${line.replace('## ', '')}</h3>`;
+              if (line.startsWith('### ')) return `<h4 style="color: #4e3162; font-size: 0.95rem; margin: 0.5rem 0 0.3rem 0; font-weight: 600;">${line.replace('### ', '')}</h4>`;
               if (line.startsWith('- ')) return `<div style="margin-left: 1.25rem; color: #374151; margin: 0.25rem 0;">• ${line.replace('- ', '')}</div>`;
               if (line.startsWith('  - ')) return `<div style="margin-left: 2.5rem; color: #6b7280; margin: 0.25rem 0; font-size: 0.95rem;">◦ ${line.replace('  - ', '')}</div>`;
               if (line.startsWith('    - ')) return `<div style="margin-left: 3.75rem; color: #9ca3af; font-size: 0.9rem; margin: 0.25rem 0;">▪ ${line.replace('    - ', '')}</div>`;
@@ -6761,7 +6761,7 @@ To continue your learning journey:
             }).join('')}
             </div>
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              <button onclick="saveLessonToMyLessons()" style="background: #3b82f6; color: white; padding: 0.5rem 1rem; border: none; border-radius: 0.375rem; cursor: pointer; font-weight: 500; font-size: 0.875rem;">
+              <button onclick="saveLessonToMyLessons()" style="background: #8763a3; color: white; padding: 0.5rem 1rem; border: none; border-radius: 0.375rem; cursor: pointer; font-weight: 500; font-size: 0.875rem;">
                 <i class="fas fa-save" style="margin-right: 0.375rem;"></i>Save
               </button>
               <button onclick="editLessonContent()" style="background: #0ea5e9; color: white; padding: 0.5rem 1rem; border: none; border-radius: 0.375rem; cursor: pointer; font-weight: 500; font-size: 0.875rem;">
@@ -6959,7 +6959,7 @@ To continue your learning journey:
             const newLessonId = data.lesson && data.lesson.id ? data.lesson.id : data.id;
             const lessonHTML = `
         <div style="background: #f9fafb; padding: 1.5rem; border-radius: 0.75rem; border: 1px solid #e5e7eb;">
-          <h3 style="color: #3b82f6; font-size: 1.2rem; margin: 0 0 1rem 0;"><strong>✅ Lesson Created & Saved!</strong></h3>
+          <h3 style="color: #8763a3; font-size: 1.2rem; margin: 0 0 1rem 0;"><strong>✅ Lesson Created & Saved!</strong></h3>
           
           <div class="markdown-content tex2jax_process" style="background: white; padding: 1.25rem; border-radius: 0.5rem; max-height: 600px; overflow-y: auto; border: 1px solid #e5e7eb; margin-bottom: 1rem; font-size: 0.95rem; line-height: 1.6;">
             ${(typeof TeacherChatFormatter !== 'undefined' && TeacherChatFormatter.formatChatResponse)
@@ -6967,7 +6967,7 @@ To continue your learning journey:
           : escapeHtml(lessonContent || '')}
           </div>
           
-          <div style="background: var(--green-muted); padding: 1rem; border-radius: 0.5rem; border-left: 4px solid #3b82f6; margin-bottom: 1rem;">
+          <div style="background: var(--green-muted); padding: 1rem; border-radius: 0.5rem; border-left: 4px solid #8763a3; margin-bottom: 1rem;">
             <p style="color: var(--primary-color); margin: 0;"><strong>✅ Your lesson "${finalTitle}" is saved as a draft. Assign it to a class to publish (same as quizzes).</strong></p>
           </div>
           

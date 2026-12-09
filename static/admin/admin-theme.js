@@ -59,7 +59,7 @@
       var theme = data.theme || {};
       renderPresets(PRESETS, theme.preset);
       document.getElementById('adminThemePresetInput').value = theme.preset || 'iqbal_blue';
-      document.getElementById('adminThemeCustomColor').value = theme.primary || '#1a56db';
+      document.getElementById('adminThemeCustomColor').value = theme.primary || '#5f3c76';
       if (status) status.textContent = 'Active theme: ' + (theme.name || theme.preset);
     } catch (err) {
       if (status) status.textContent = 'Error loading theme: ' + err.message;

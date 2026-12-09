@@ -99,7 +99,7 @@
 .td-vl-side { position: sticky; top: 0; }
 .td-vl-side-card { padding: 18px; }
 .td-vl-side-head { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
-.td-vl-side-ic { width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, #2563eb, #1a56db); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
+.td-vl-side-ic { width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, #6e4a88, #5f3c76); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
 #viewLessonModal .td-vl-side-head h3 { font-family: 'Poppins', sans-serif; font-size: 16px; font-weight: 700; color: var(--td-blue-900); margin: 0; }
 .td-vl-side-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--td-muted); }
 .td-vl-steps { list-style: none; margin: 0 0 16px; padding: 12px 14px; background: var(--td-bg); border-radius: 12px; display: grid; gap: 8px; }
@@ -111,10 +111,10 @@
   width: 100%; border: 1px solid var(--td-line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px;
   font-family: inherit; background: var(--td-bg); color: var(--td-ink); resize: vertical; min-height: 76px;
 }
-#viewLessonModal #viewLessonPrompt:focus, .td-vl-draft:focus { outline: none; border-color: var(--td-blue-500); box-shadow: 0 0 0 3px rgba(59, 130, 246, .15); background: #fff; }
+#viewLessonModal #viewLessonPrompt:focus, .td-vl-draft:focus { outline: none; border-color: var(--td-blue-500); box-shadow: 0 0 0 3px rgba(135, 99, 163, .15); background: #fff; }
 .td-vl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 16px; }
 .td-vl-chips button { background: var(--td-blue-50); color: var(--td-blue-800); border: 1px solid transparent; border-radius: 20px; padding: 5px 11px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
-.td-vl-chips button:hover { border-color: #bfdbfe; }
+.td-vl-chips button:hover { border-color: #d9cce3; }
 .td-vl-draft {
   min-height: 150px; max-height: 300px; overflow-y: auto; border: 1px solid var(--td-line); border-radius: 10px;
   padding: 10px 12px; font-size: 13.5px; line-height: 1.6; background: var(--td-bg); color: var(--td-ink);

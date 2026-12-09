@@ -922,7 +922,7 @@ html.dark .lms-diag-clear-note,
   background: #f1f5f9;
   color: #64748b;
 }
-.lms-assign-badge.is-new { background: #eff6ff; color: #1d4ed8; }
+.lms-assign-badge.is-new { background: #f6f2f8; color: #4e3162; }
 .lms-assign-badge.is-progress { background: #fff7ed; color: #c2410c; }
 .lms-assign-badge.is-done { background: var(--lms-green-muted); color: var(--lms-green); }
 .lms-assign-done { color: var(--lms-green); font-weight: 700; font-size: 0.875rem; }
@@ -1240,13 +1240,13 @@ html.dark .lms-diag-clear-note,
   line-height: 1.4;
 }
 .lms-q-ai-panel {
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: #f6f2f8;
+  border-color: #d9cce3;
 }
 .lms-q-ai-hint {
   margin: 0 0 10px;
   font-size: 0.85rem;
-  color: #1e3a8a;
+  color: #2e1a3d;
   line-height: 1.4;
   font-weight: 600;
 }
@@ -1256,7 +1256,7 @@ html.dark .lms-diag-clear-note,
   min-height: 3.2rem;
   margin-top: 6px;
   padding: 8px 10px;
-  border: 1px solid #93c5fd;
+  border: 1px solid #c2aed2;
   border-radius: 10px;
   background: #fff;
   font: inherit;

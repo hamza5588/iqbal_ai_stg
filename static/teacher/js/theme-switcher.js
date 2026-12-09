@@ -15,7 +15,7 @@ class ThemeSwitcher {
         blue: {
             primary: '#0ea5e9',
             secondary: '#0284c7',
-            tertiary: '#3b82f6',
+            tertiary: '#8763a3',
             light: '#e0f2fe',
             lighter: '#f0f9ff',
             name: 'Sky Blue'

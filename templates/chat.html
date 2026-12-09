@@ -3,12 +3,13 @@
 
 <head>
     {% include 'partials/platform_theme_head.html' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui-scale.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui-scale.css') }}?v=me1209">
   <script>
     tailwind.config = {
       theme: {
         extend: {
           colors: {
+ blue: { 50: "#f6f2f8", 100: "#ece7ee", 200: "#d9cce3", 300: "#c2aed2", 400: "#a586be", 500: "#8763a3", 600: "#5f3c76", 700: "#4e3162", 800: "#3f2852", 900: "#2e1a3d" }, indigo: { 50: "#f6f2f8", 100: "#ece7ee", 200: "#d9cce3", 300: "#c2aed2", 400: "#a586be", 500: "#8763a3", 600: "#5f3c76", 700: "#4e3162", 800: "#3f2852", 900: "#2e1a3d" },
             myblue: 'var(--iqbal-primary, #05B0FC)',
           },
           fontFamily: {
@@ -57,7 +58,7 @@
     }
     
     .lesson-finalized-btn:focus {
-      outline: 2px solid rgba(59, 130, 246, 0.5);
+      outline: 2px solid rgba(135, 99, 163, 0.5);
       outline-offset: 2px;
     }
     
@@ -71,12 +72,12 @@
     }
     
     .lesson-finalized-btn-docx {
-      background-color: #3B82F6 !important;
+      background-color: #8763A3 !important;
     }
     
     .lesson-finalized-btn-docx:hover {
-      background-color: #2563EB !important;
-      box-shadow: 0 4px 6px rgba(59, 130, 246, 0.3);
+      background-color: #6E4A88 !important;
+      box-shadow: 0 4px 6px rgba(135, 99, 163, 0.3);
     }
     
     .lesson-finalized-btn-pdf {
@@ -170,7 +171,7 @@
     
     .prose h1 {
       font-size: 2.25rem;
-      background: linear-gradient(135deg, #05B0FC 0%, #2563eb 100%);
+      background: linear-gradient(135deg, #05B0FC 0%, #6e4a88 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
@@ -181,7 +182,7 @@
     
     .prose h2 {
       font-size: 1.875rem;
-      background: linear-gradient(135deg, #1e40af 0%, #05B0FC 100%);
+      background: linear-gradient(135deg, #3f2852 0%, #05B0FC 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
@@ -192,13 +193,13 @@
     
     .prose h3 {
       font-size: 1.5rem;
-      color: #1e40af;
+      color: #3f2852;
       margin-top: 1.75rem;
     }
     
     .prose h4 {
       font-size: 1.25rem;
-      color: #2563eb;
+      color: #6e4a88;
       margin-top: 1.5rem;
     }
 
@@ -401,7 +402,7 @@
       margin: 1.5rem 0;
       font-style: italic;
       color: #4b5563;
-      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      background: linear-gradient(135deg, #f6f2f8 0%, #ece7ee 100%);
       border-radius: 0 0.5rem 0.5rem 0;
       box-shadow: 0 2px 4px rgba(5, 176, 252, 0.1);
     }
@@ -421,7 +422,7 @@
       transform: translateX(-50%);
       width: 60px;
       height: 2px;
-      background: linear-gradient(90deg, #05B0FC, #2563eb);
+      background: linear-gradient(90deg, #05B0FC, #6e4a88);
     }
 
     /* Lesson Content Animation & Styling */
@@ -756,13 +757,13 @@
       left: 0;
       width: 60px;
       height: 2px;
-      background: linear-gradient(90deg, #05B0FC, #2563eb);
+      background: linear-gradient(90deg, #05B0FC, #6e4a88);
     }
 
     #lessonSummary .lesson-content-icon {
       width: 28px;
       height: 28px;
-      background: linear-gradient(135deg, #05B0FC 0%, #2563eb 100%);
+      background: linear-gradient(135deg, #05B0FC 0%, #6e4a88 100%);
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -823,7 +824,7 @@
     .lesson-generation-loader .loader-text {
       font-size: 1.125rem;
       font-weight: 600;
-      color: #1e40af;
+      color: #3f2852;
       margin-bottom: 0.5rem;
     }
 
@@ -915,12 +916,12 @@
     }
 
     #lessonSummary::-webkit-scrollbar-thumb {
-      background: linear-gradient(135deg, #05B0FC, #2563eb);
+      background: linear-gradient(135deg, #05B0FC, #6e4a88);
       border-radius: 10px;
     }
 
     #lessonSummary::-webkit-scrollbar-thumb:hover {
-      background: linear-gradient(135deg, #2563eb, #1e40af);
+      background: linear-gradient(135deg, #6e4a88, #3f2852);
     }
 
     /* Success checkmark animation */
@@ -1032,7 +1033,7 @@
       <div class="flex justify-between items-center">
                 {% with variant='dark-on-light', height='32px' %}{% include 'partials/iqbal_logo.html' %}{% endwith %}
                 <button onclick="hideSidebar()" class="mt-2 sm:mt-4 hover:bg-gray-100 p-1 rounded">
-          <img src="{{ url_for('static', filename='images/slider.png') }}" alt="">
+          <img src="{{ url_for('static', filename='images/slider.png') }}?v=me1209" alt="">
         </button>
       </div>
       
@@ -1045,7 +1046,7 @@
         <!-- New Chat -->
                 <button onclick="startNewChat()"
                     class="w-full max-w-[180px] sm:max-w-[200px] lg:max-w-[230px] h-10 sm:h-12 lg:h-[50px] mt-2 sm:mt-3 mb-1 sm:mb-2 px-3 sm:px-4 flex items-center justify-center gap-2 bg-[#05B0FC] text-white text-sm sm:text-base font-bold rounded transition duration-200 ease-in-out hover:bg-blue-600">
-          <img src="{{ url_for('static', filename='images/msg.png') }}" alt="">
+          <img src="{{ url_for('static', filename='images/msg.png') }}?v=me1209" alt="">
           <span>New Chat</span>
         </button>
 
@@ -1054,7 +1055,7 @@
                 <button onclick="openLessonGenerator()"
                     class="hidden w-full max-w-[140px] sm:max-w-[160px] lg:max-w-[180px] h-6 sm:h-7 lg:h-8 px-2 flex items-center gap-1.5 font-semibold text-xs text-gray-700 hover:bg-gray-50 rounded transition-colors"
                     id="generateLessonBtn">
-                    <img src="{{ url_for('static', filename='images/lesson.png') }}" alt="" class="w-3.5 h-3.5">
+                    <img src="{{ url_for('static', filename='images/lesson.png') }}?v=me1209" alt="" class="w-3.5 h-3.5">
           <span>Generate Lessons</span>
         </button>
         {% endif %}
@@ -1063,7 +1064,7 @@
                 <button onclick="openViewLessons()"
                     class="w-full max-w-[140px] sm:max-w-[160px] lg:max-w-[180px] h-6 sm:h-7 lg:h-8 px-2 flex items-center gap-1.5 font-semibold text-xs text-gray-700 hover:bg-gray-50 rounded transition-colors"
                     id="viewLessonsBtn">
-                    <img src="{{ url_for('static', filename='images/lesson.png') }}" alt="" class="w-3.5 h-3.5">
+                    <img src="{{ url_for('static', filename='images/lesson.png') }}?v=me1209" alt="" class="w-3.5 h-3.5">
           <span id="viewLessonsLabel">View Lessons</span>
         </button>
 
@@ -1236,12 +1237,12 @@
             <div class="flex items-center gap-2 sm:gap-3">
                 <button onclick="toggleVoiceRecording()" id="micButton"
                     class="w-10 h-10 sm:w-12 sm:h-12 border border-gray-200 rounded-xl flex items-center justify-center hover:bg-gray-50 transition-colors">
-                    <img src="{{ url_for('static', filename='images/recorder.png') }}" alt=""
+                    <img src="{{ url_for('static', filename='images/recorder.png') }}?v=me1209" alt=""
                         class="w-5 h-5 sm:w-6 sm:h-6">
             </button>
                 <button onclick="toggleVoiceOutput()" id="voiceOutputBtn"
                     class="w-10 h-10 sm:w-12 sm:h-12 border border-gray-200 rounded-xl flex items-center justify-center hover:bg-gray-50 transition-colors">
-                    <img src="{{ url_for('static', filename='images/voice.png') }}" alt=""
+                    <img src="{{ url_for('static', filename='images/voice.png') }}?v=me1209" alt=""
                         class="w-5 h-5 sm:w-6 sm:h-6">
             </button>
             
@@ -1283,7 +1284,7 @@
             
                 <button onclick="sendMessage()"
                     class="w-10 h-10 sm:w-12 sm:h-12 bg-blue-500 rounded-xl flex items-center justify-center hover:bg-blue-600 transition-colors">
-                    <img src="{{ url_for('static', filename='images/sender.png') }}" alt=""
+                    <img src="{{ url_for('static', filename='images/sender.png') }}?v=me1209" alt=""
                         class="w-5 h-5 sm:w-6 sm:h-6">
             </button>
         </div>
@@ -9561,7 +9562,7 @@ async function initializeApp() {
                     const amplitude = dataArray[dataIndex] || 0;
                     const height = Math.max(4, (amplitude / 255) * 24);
                     bar.style.height = height + 'px';
-                    bar.style.backgroundColor = amplitude > 50 ? '#3B82F6' : '#9CA3AF';
+                    bar.style.backgroundColor = amplitude > 50 ? '#8763A3' : '#9CA3AF';
                 });
                 
                 waveformAnimation = requestAnimationFrame(animate);
@@ -9601,7 +9602,7 @@ async function initializeApp() {
                 const time = Date.now() / 1000;
                 const height = 4 + Math.sin(time * 2 + delay) * 8 + Math.random() * 4;
                 bar.style.height = Math.max(4, height) + 'px';
-                bar.style.backgroundColor = height > 8 ? '#3B82F6' : '#9CA3AF';
+                bar.style.backgroundColor = height > 8 ? '#8763A3' : '#9CA3AF';
             });
             
             waveformAnimation = requestAnimationFrame(animate);
@@ -9950,7 +9951,7 @@ async function initializeApp() {
             <div class="flex justify-between items-center">
                 {% with variant='dark-on-light', height='32px' %}{% include 'partials/iqbal_logo.html' %}{% endwith %}
                 <button onclick="hideSidebar()" class="mt-2 sm:mt-4 hover:bg-gray-100 p-1 rounded">
-                    <img src="{{ url_for('static', filename='images/slider.png') }}" alt="">
+                    <img src="{{ url_for('static', filename='images/slider.png') }}?v=me1209" alt="">
                 </button>
             </div>
             
@@ -9961,21 +9962,21 @@ async function initializeApp() {
 
                 <!-- New Chat -->
                 <button onclick="startNewChat()" class="w-full max-w-[140px] sm:max-w-[160px] lg:max-w-[180px] h-8 sm:h-9 lg:h-10 mt-1 mb-1 px-2 flex items-center justify-center gap-1.5 bg-[#05B0FC] text-white text-xs font-bold rounded transition duration-200 ease-in-out hover:bg-blue-600">
-                    <img src="{{ url_for('static', filename='images/msg.png') }}" alt="" class="w-3.5 h-3.5">
+                    <img src="{{ url_for('static', filename='images/msg.png') }}?v=me1209" alt="" class="w-3.5 h-3.5">
                     <span>New Chat</span>
                 </button>
 
                 <!-- Action Buttons - Only visible to teachers and admins -->
                 {% if can_view_my_lessons() %}
                 <button onclick="openLessonGenerator()" class="hidden w-full max-w-[140px] sm:max-w-[160px] lg:max-w-[180px] h-6 sm:h-7 lg:h-8 px-2 flex items-center gap-1.5 font-semibold text-xs text-gray-700 hover:bg-gray-50 rounded transition-colors" id="generateLessonBtn">
-                    <img src="{{ url_for('static', filename='images/lesson.png') }}" alt="" class="w-3.5 h-3.5">
+                    <img src="{{ url_for('static', filename='images/lesson.png') }}?v=me1209" alt="" class="w-3.5 h-3.5">
                     <span>Generate Lessons</span>
                 </button>
                 {% endif %}
 
                 <!-- View Lessons Button in Sidebar -->
                 <button onclick="openViewLessons()" class="w-full max-w-[140px] sm:max-w-[160px] lg:max-w-[180px] h-6 sm:h-7 lg:h-8 px-2 flex items-center gap-1.5 font-semibold text-xs text-gray-700 hover:bg-gray-50 rounded transition-colors" id="viewLessonsBtn">
-                    <img src="{{ url_for('static', filename='images/lesson.png') }}" alt="" class="w-3.5 h-3.5">
+                    <img src="{{ url_for('static', filename='images/lesson.png') }}?v=me1209" alt="" class="w-3.5 h-3.5">
                     <span id="viewLessonsLabel">View Lessons</span>
                 </button>
 
@@ -10431,7 +10432,7 @@ async function initializeApp() {
         // Add subtle glow effect
         const messageBubble = messageElement.querySelector('.message-bubble');
         if (messageBubble) {
-            messageBubble.style.boxShadow = '0 0 20px rgba(59, 130, 246, 0.3)';
+            messageBubble.style.boxShadow = '0 0 20px rgba(135, 99, 163, 0.3)';
             messageBubble.style.transition = 'box-shadow 0.3s ease';
             
             // Remove glow after animation
@@ -10484,7 +10485,7 @@ async function initializeApp() {
                 }
                 
                 #messageInput:focus {
-                    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+                    box-shadow: 0 0 0 3px rgba(135, 99, 163, 0.1);
                 }
 
                 /* Recording Interface Styles */
@@ -10513,7 +10514,7 @@ async function initializeApp() {
                 }
                 
                 .long-message-indicator {
-                    border-left: 4px solid #3b82f6 !important;
+                    border-left: 4px solid #8763a3 !important;
                     padding-left: 12px !important;
                     transition: all 0.3s ease;
                 }
@@ -14046,7 +14047,7 @@ async function initializeApp() {
     button:focus,
     input:focus,
     textarea:focus {
-      outline: 2px solid #3b82f6;
+      outline: 2px solid #8763a3;
       outline-offset: 2px;
     }
     
@@ -14056,7 +14057,7 @@ async function initializeApp() {
       width: 20px;
       height: 20px;
       border: 3px solid #f3f3f3;
-      border-top: 3px solid #3b82f6;
+      border-top: 3px solid #8763a3;
       border-radius: 50%;
       animation: spin 1s linear infinite;
     }
@@ -14366,8 +14367,8 @@ async function initializeApp() {
   </script>
 
   {# ── Consultant Chatbot Widget ── #}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/consultant-widget.css') }}">
-  <script src="{{ url_for('static', filename='js/consultant-widget.js') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/consultant-widget.css') }}?v=me1209">
+  <script src="{{ url_for('static', filename='js/consultant-widget.js') }}?v=me1209" defer></script>
 
 </body>
 

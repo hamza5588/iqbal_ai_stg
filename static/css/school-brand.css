@@ -1,0 +1,87 @@
+/* Modern Edge client brand lockup (templates/partials/school_brand.html).
+   Brand colours from the school's own site: purple #5F3C76, green #009241, red #DA251A. */
+:root {
+  --sb-purple: #5F3C76;
+  --sb-purple-dark: #3F2852;
+  --sb-green: #009241;
+  --sb-red: #DA251A;
+  --sb-grey: #7D7F82;
+}
+
+.sb-lockup {
+  --sb-h: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--sb-h) * 0.26);
+  height: var(--sb-h);
+  line-height: 1;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* Beats the dashboards' generic `.xx-brand img { height: ... }` rules. */
+.sb-lockup img.sb-shield {
+  height: 100%;
+  width: auto;
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(46, 26, 61, 0.18));
+}
+
+.sb-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(var(--sb-h) * 0.11);
+  padding-top: calc(var(--sb-h) * 0.02);
+}
+
+.sb-name {
+  font-family: "Poppins", "Rubik", "Segoe UI", system-ui, sans-serif;
+  font-weight: 800;
+  font-size: calc(var(--sb-h) * 0.43);
+  letter-spacing: 0.055em;
+  color: var(--sb-green);
+  white-space: nowrap;
+}
+
+.sb-powered {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-family: "Inter", "Rubik", "Segoe UI", system-ui, sans-serif;
+  font-size: max(9.5px, calc(var(--sb-h) * 0.215));
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--sb-grey);
+  white-space: nowrap;
+}
+
+.sb-powered::before {
+  content: "";
+  width: calc(var(--sb-h) * 0.22);
+  height: 1.5px;
+  border-radius: 2px;
+  background: var(--sb-red);
+}
+
+.sb-powered b {
+  font-weight: 700;
+  color: var(--sb-purple);
+  letter-spacing: 0.06em;
+}
+
+/* Dark surfaces */
+.sb-lockup.sb-on-dark .sb-name { color: #fff; }
+.sb-lockup.sb-on-dark .sb-powered { color: rgba(255, 255, 255, 0.72); }
+.sb-lockup.sb-on-dark .sb-powered b { color: #fff; }
+
+/* Dashboard top bars */
+.td-brand .sb-lockup,
+.sd-brand .sb-lockup,
+.ad-brand .sb-lockup { --sb-h: 46px; }
+
+@media (max-width: 720px) {
+  .td-brand .sb-lockup,
+  .sd-brand .sb-lockup,
+  .ad-brand .sb-lockup { --sb-h: 36px; }
+}

@@ -20,7 +20,7 @@
     font-family:'Inter', 'Segoe UI', Arial, sans-serif;
     background:
       linear-gradient(160deg, var(--green-light), var(--green-50)),
-      url('{{ url_for('static', filename='images/forgot-password-bg.jpg') }}') center/cover no-repeat fixed;
+      url('{{ url_for('static', filename='images/forgot-password-bg.jpg') }}?v=me1209') center/cover no-repeat fixed;
     color:var(--text-dark);
   }
   h1, h2, .join-card h2{
@@ -347,7 +347,7 @@
 
   .join-card{
     margin-top:auto;
-    background:radial-gradient(120% 140% at 30% 20%, #ffffff 0%, #dbeafe 60%, #bfdbfe 100%);
+    background:radial-gradient(120% 140% at 30% 20%, #ffffff 0%, #ece7ee 60%, #d9cce3 100%);
     border-radius:22px;
     padding:48px 36px;
     text-align:center;
@@ -424,7 +424,7 @@
     .panel{ min-height:auto; }
   }
 </style>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/iqbal-new-ui.css') }}?v=analytics-btn-1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/iqbal-new-ui.css') }}?v=analytics-btn-1-me1209">
 </head>
 <body class="nu-page nu-auth nu-login">
 
@@ -435,7 +435,7 @@
     </div>
     <div class="header-actions">
       <a class="btn btn-upload"
-         href="{{ url_for('static', filename='dashboard/iqbalai-teacher-analytics.html') }}"
+         href="{{ url_for('static', filename='dashboard/iqbalai-teacher-analytics.html') }}?v=me1209"
          title="Open Analytics upload dashboard">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
           <path d="M12 16V4"/>

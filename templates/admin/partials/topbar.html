@@ -4,8 +4,8 @@
   <button type="button" class="ad-menu-btn" onclick="adToggleSidebar()" aria-label="Open navigation" aria-controls="adSidebar" aria-expanded="false">
     <i class="fas fa-bars"></i>
   </button>
-  <a class="ad-brand" href="/admin/" aria-label="Iqbal AI — Admin Console">
-    <img src="{{ url_for('static', filename='images/iqbal-ai-logo-2026.png') }}" alt="IQBAL AI — Intelligent Learning Platform">
+  <a class="ad-brand" href="/admin/" aria-label="Modernage — Admin Console">
+    {% include 'partials/school_brand.html' %}
     <span class="ad-console-pill">Admin Console</span>
   </a>
   <div class="ad-top-right">

@@ -362,8 +362,8 @@
       data: {
         labels: series.map(function (s) { return s.label || 'Assessment'; }),
         datasets: [{
-          data: data, borderColor: '#2563eb', backgroundColor: 'rgba(37, 99, 235, .10)', fill: true, tension: .3,
-          pointBackgroundColor: series.map(function (s) { return s.assessment_type === 'diagnostic' ? '#7c3aed' : '#2563eb'; }),
+          data: data, borderColor: '#6e4a88', backgroundColor: 'rgba(110, 74, 136, .10)', fill: true, tension: .3,
+          pointBackgroundColor: series.map(function (s) { return s.assessment_type === 'diagnostic' ? '#7c3aed' : '#6e4a88'; }),
           pointRadius: 5, pointHoverRadius: 6, spanGaps: true
         }]
       },
@@ -524,10 +524,10 @@
     var a = total ? 100 * counts.on_track / total : 0;
     var b = total ? a + 100 * counts.needs_help / total : 0;
     $('tdAnaDonut').style.background = total
-      ? 'conic-gradient(#60a5fa 0% ' + a + '%, #f87171 ' + a + '% ' + b + '%, #e2e8f0 ' + b + '% 100%)'
+      ? 'conic-gradient(#a586be 0% ' + a + '%, #f87171 ' + a + '% ' + b + '%, #e2e8f0 ' + b + '% 100%)'
       : '#e2e8f0';
     $('tdAnaLegend').innerHTML =
-      '<span><span class="td-legend-dot" style="background:#60a5fa;"></span>Mastered (100%)</span><span>' + counts.on_track + ' (' + pct(counts.on_track) + '%)</span>' +
+      '<span><span class="td-legend-dot" style="background:#a586be;"></span>Mastered (100%)</span><span>' + counts.on_track + ' (' + pct(counts.on_track) + '%)</span>' +
       '<span><span class="td-legend-dot" style="background:#f87171;"></span>Still Learning</span><span>' + counts.needs_help + ' (' + pct(counts.needs_help) + '%)</span>' +
       '<span><span class="td-legend-dot" style="background:#e2e8f0;"></span>Not Attempted</span><span>' + counts.not_attempted + ' (' + pct(counts.not_attempted) + '%)</span>';
 

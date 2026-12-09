@@ -138,7 +138,7 @@
                 if (chartDay) chartDay.destroy();
                 chartDay = new Chart(ctxD, {
                     type: 'line',
-                    data: { labels: days, datasets: [{ label: 'Cost USD', data: costs, borderColor: '#1a56db', tension: 0.2 }] },
+                    data: { labels: days, datasets: [{ label: 'Cost USD', data: costs, borderColor: '#5f3c76', tension: 0.2 }] },
                     options: { responsive: true, plugins: { legend: { display: false } } }
                 });
 
@@ -148,7 +148,7 @@
                 if (chartWf) chartWf.destroy();
                 chartWf = new Chart(ctxW, {
                     type: 'bar',
-                    data: { labels: wf, datasets: [{ label: 'Requests', data: wfn, backgroundColor: '#1a56db' }] },
+                    data: { labels: wf, datasets: [{ label: 'Requests', data: wfn, backgroundColor: '#5f3c76' }] },
                     options: { responsive: true, plugins: { legend: { display: false } } }
                 });
 

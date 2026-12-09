@@ -260,7 +260,7 @@
 
   /* ── Small render helpers shared by teacher-classes / -quizzes / -analytics ── */
   var AVATAR_COLORS = [
-    ['#dbeafe', '#1d4ed8'], ['#ede9fe', '#6d28d9'], ['#d1fae5', '#047857'], ['#fce7f3', '#be185d'],
+    ['#ece7ee', '#4e3162'], ['#ede9fe', '#6d28d9'], ['#d1fae5', '#047857'], ['#fce7f3', '#be185d'],
     ['#ffedd5', '#c2410c'], ['#e0f2fe', '#0369a1'], ['#fef3c7', '#b45309'], ['#fee2e2', '#b91c1c']
   ];
   function esc(s) {

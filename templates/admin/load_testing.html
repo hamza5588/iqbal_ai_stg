@@ -22,7 +22,8 @@
             theme: {
                 extend: {
                     colors: {
-                        'iqbal-primary': '#1a56db',
+ blue: { 50: "#f6f2f8", 100: "#ece7ee", 200: "#d9cce3", 300: "#c2aed2", 400: "#a586be", 500: "#8763a3", 600: "#5f3c76", 700: "#4e3162", 800: "#3f2852", 900: "#2e1a3d" }, indigo: { 50: "#f6f2f8", 100: "#ece7ee", 200: "#d9cce3", 300: "#c2aed2", 400: "#a586be", 500: "#8763a3", 600: "#5f3c76", 700: "#4e3162", 800: "#3f2852", 900: "#2e1a3d" },
+                        'iqbal-primary': '#5f3c76',
                         'iqbal-bg': '#F0F9FF'
                     }
                 }
@@ -31,8 +32,8 @@
     </script>
     <style>
         .tab-btn.active {
-            border-bottom: 2px solid #1a56db;
-            color: #1a56db;
+            border-bottom: 2px solid #5f3c76;
+            color: #5f3c76;
         }
 
         .test-running-blur {
@@ -109,7 +110,7 @@
 
                         <div class="pt-4">
                             <button type="submit"
-                                class="bg-[#1a56db] text-white px-6 py-2 rounded hover:bg-[#12408a] transition-colors">
+                                class="bg-[#5f3c76] text-white px-6 py-2 rounded hover:bg-[#3f2852] transition-colors">
                                 Save Settings
                             </button>
                         </div>
@@ -132,12 +133,12 @@
                             <input type="checkbox" id="stress-test-toggle" class="sr-only peer"
                                 onchange="setStressTestMode(this.checked)">
                             <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-2
-                                        peer-focus:ring-[#1a56db] rounded-full peer
+                                        peer-focus:ring-[#5f3c76] rounded-full peer
                                         peer-checked:after:translate-x-full peer-checked:after:border-white
                                         after:content-[''] after:absolute after:top-[2px] after:left-[2px]
                                         after:bg-white after:border-gray-300 after:border after:rounded-full
                                         after:h-5 after:w-5 after:transition-all
-                                        peer-checked:bg-[#1a56db]"></div>
+                                        peer-checked:bg-[#5f3c76]"></div>
                         </label>
                         <span id="stress-test-label" class="text-sm font-medium text-gray-700">Loading…</span>
                         <span id="stress-test-saving" class="text-xs text-gray-400 hidden">Saving…</span>
@@ -1404,7 +1405,7 @@
             const latencyTrend = summary.latency_trend || [];
 
             // ── Shared colours ──────────────────────────────────────────────
-            const BLUE = '#3b82f6', BLUE_BG = 'rgba(59,130,246,0.15)';
+            const BLUE = '#8763a3', BLUE_BG = 'rgba(135, 99, 163,0.15)';
             const GREEN = '#10b981', GREEN_BG = 'rgba(16,185,129,0.15)';
             const ORANGE = '#f59e0b', ORANGE_BG = 'rgba(245,158,11,0.15)';
             const RED = '#ef4444', RED_BG = 'rgba(239,68,68,0.15)';
