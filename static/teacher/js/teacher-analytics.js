@@ -428,10 +428,16 @@
           '<td>' + (r.max_score != null ? U.esc(r.max_score) : '—') + '</td><td>' + statusHtml + '</td>' +
           '<td style="text-align:right;"><button type="button" class="td-btn td-btn-outline-blue td-btn-sm" onclick="tdAnalytics.viewStudent(' + r.student_id + ')">View Details</button></td></tr>';
       }).join('') : '<tr><td colspan="6" style="color:var(--td-muted);">No students enrolled.</td></tr>';
-      return head + '<tr><td colspan="4" class="td-detail-cell"><div style="padding:14px 16px 16px;"><h4 style="margin:0 0 10px;">Student Results</h4>' +
+      return head + '<tr><td colspan="4" class="td-detail-cell"><div class="td-qa" id="tdQuizAna-' + a.assignment_id + '"></div>' +
+        '<div style="padding:14px 16px 16px;"><h4 style="margin:0 0 10px;">Student Results</h4>' +
         '<div class="td-table-wrap"><table class="td-data"><thead><tr><th>Student</th><th>Score</th><th>Correct Answers</th><th>Total Questions</th><th>Status</th><th style="text-align:right;">Actions</th></tr></thead>' +
         '<tbody>' + inner + '</tbody></table></div></div></td></tr>';
     }).join('');
+    // Quiz Analysis above each open assignment's student table (teacher-quiz-analysis.js).
+    list.forEach(function (a) {
+      var host = $('tdQuizAna-' + a.assignment_id);
+      if (host && window.tdQuizAnalysis) window.tdQuizAnalysis.mount(host, state.classId, a.assignment_id);
+    });
   }
 
   function toggleQuiz(id) {

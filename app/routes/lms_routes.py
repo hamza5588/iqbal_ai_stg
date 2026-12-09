@@ -2104,6 +2104,37 @@ def assignment_submissions(class_id: int, assignment_id: int):
         return json_error(str(e), code="forbidden", status=403)
 
 
+@bp.route("/classes/<int:class_id>/assignments/<int:assignment_id>/analysis", methods=["GET"])
+@login_required
+def assignment_quiz_analysis(class_id: int, assignment_id: int):
+    """Teacher Quiz Results -> Quiz Analysis: overall, subtopic, question and class picture."""
+    denied = _require_permission(Permissions.VIEW_CLASS_PERFORMANCE)
+    if denied:
+        return denied
+    from app.services.lms import quiz_analytics_service
+
+    try:
+        return json_success(
+            quiz_analytics_service.get_quiz_analysis(class_id, assignment_id, _current_user_id())
+        )
+    except LMSNotFoundError as e:
+        return json_error(str(e), code="not_found", status=404)
+    except LMSValidationError as e:
+        return json_error(str(e), code="forbidden", status=403)
+
+
+@bp.route("/quizzes/<int:quiz_id>/class-assignments", methods=["GET"])
+@login_required
+def quiz_class_assignments(quiz_id: int):
+    """Classes this quiz was assigned to (teacher's own), for the Quizzes -> Performance panel."""
+    denied = _require_permission(Permissions.VIEW_CLASS_PERFORMANCE)
+    if denied:
+        return denied
+    from app.services.lms import quiz_analytics_service
+
+    return json_success(quiz_analytics_service.list_quiz_class_assignments(quiz_id, _current_user_id()))
+
+
 @bp.route("/students/me/attempts", methods=["GET"])
 @login_required
 def my_attempts():
