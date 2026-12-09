@@ -232,7 +232,7 @@ def build_workbook(report):
                        ('Tracking started (UTC)', report['tracking_started_at'] or 'Not started'),
                        ('Measurement', 'Visible, focused tutor panel after interaction; pauses after 2 minutes idle.'),
                        ('Coverage', 'The first tracking day is partial. Earlier dates are not tracked.'),
-                       ('Learning Chat / AI Guided Practice', 'Time saved per question by those features. A Learning Chat session counts on the day it was last updated.'),
+                       ('Learning Chat / AI Guided Practice', 'Time saved per question by those features; pauses when the tab is hidden and, from 2026-12-09, after 2 minutes without activity. A Learning Chat session counts on the day it was last updated.'),
                        ('Total Time on IqbalAI', 'AI Tutor + Learning Chat + AI Guided Practice for that day.'),
                        ('Offline', 'Offline time is excluded. Closing a disconnected tab may lose its last unsent interval.')]:
         info.append([key, value])

@@ -5,7 +5,7 @@
 (function () {
   var state = { dash: null, error: null, open: {}, loading: false, history: null, pollTimer: null };
   var sess = { data: null, position: 0, busy: false, startedFor: null };
-  var dwell = (typeof lmsQuestionDwell === 'function') ? lmsQuestionDwell() : null;
+  var dwell = (typeof lmsQuestionDwell === 'function') ? lmsQuestionDwell({ idleMs: 120000 }) : null;
 
   function esc(s) { return escapeHtml(s == null ? '' : String(s)); }
   // Server *_render strings are MathJax-ready TEXT, not HTML: always escape them (same

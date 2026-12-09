@@ -8,18 +8,37 @@
 
   /* Per-question dwell clock for quiz / diagnostic / Learning Chat.
      Tracks absolute seconds while a question key is active; pauses when the
-     tab is hidden or the tracker is paused. Clients send totals with answers. */
-  global.lmsQuestionDwell = function () {
+     tab is hidden or the tracker is paused. Clients send totals with answers.
+     Optional opts.idleMs: stop counting that long after the last real user input
+     (Practice / Learning Chat). Without it (quiz, diagnostic) behaviour is unchanged. */
+  global.lmsQuestionDwell = function (opts) {
     var totals = {};
     var key = null;
     var started = null;
     var paused = true;
+    var idleMs = opts && Number(opts.idleMs) > 0 ? Number(opts.idleMs) : 0;
+    var lastActivity = Date.now();
 
     function flush() {
       if (key == null || started == null || paused) return;
-      var add = Math.max(0, Math.round((Date.now() - started) / 1000));
+      var now = Date.now();
+      var end = idleMs ? Math.min(now, Math.max(started, lastActivity + idleMs)) : now;
+      var add = Math.max(0, Math.round((end - started) / 1000));
       if (add > 0) totals[key] = (totals[key] || 0) + add;
-      started = Date.now();
+      started = now;
+    }
+
+    if (idleMs && typeof document !== 'undefined') {
+      var onActivity = function (e) {
+        if (e && e.isTrusted === false) return;
+        var now = Date.now();
+        // Returning after an idle gap: close the capped stretch first, so the gap is not counted.
+        if (now - lastActivity >= idleMs) flush();
+        lastActivity = now;
+      };
+      ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll', 'input'].forEach(function (t) {
+        document.addEventListener(t, onActivity, { passive: true, capture: true });
+      });
     }
 
     return {
@@ -33,6 +52,7 @@
         flush();
         key = k == null ? null : String(k);
         started = Date.now();
+        lastActivity = started;
         paused = key == null;
       },
       pause: function () {
@@ -42,6 +62,7 @@
       resume: function () {
         if (!paused || key == null) return;
         started = Date.now();
+        lastActivity = started;
         paused = false;
       },
       seconds: function (k) {

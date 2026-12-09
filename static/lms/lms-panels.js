@@ -627,7 +627,7 @@
   ensureModal('lmsPracticeModal', 'Guided Practice', 'lms-modal-md');
   var practiceScope = { domain_topic_id: null, subtopic_id: null };
   var practiceCurrent = null;
-  var practiceDwell = (typeof lmsQuestionDwell === 'function') ? lmsQuestionDwell() : null;
+  var practiceDwell = (typeof lmsQuestionDwell === 'function') ? lmsQuestionDwell({ idleMs: 120000 }) : null;
   document.addEventListener('visibilitychange', function () {
     if (!practiceDwell || !practiceCurrent) return;
     if (document.hidden) practiceDwell.pause();

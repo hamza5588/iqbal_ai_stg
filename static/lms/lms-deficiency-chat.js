@@ -48,7 +48,7 @@
     _modeBStarted: false,
     _modeBForIndex: null
   };
-  var defDwell = (typeof lmsQuestionDwell === 'function') ? lmsQuestionDwell() : null;
+  var defDwell = (typeof lmsQuestionDwell === 'function') ? lmsQuestionDwell({ idleMs: 120000 }) : null;
 
   function defDwellKey(data) {
     if (!data) return 'q';
