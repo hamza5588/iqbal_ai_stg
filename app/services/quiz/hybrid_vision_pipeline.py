@@ -603,12 +603,44 @@ def render_pdf_pages(
 # 5. GROQ / QWEN VISION MODEL
 # ============================================================
 
-def create_vision_llm() -> ChatGroq:
-    """
-    Qwen multimodal model on Groq for hybrid text+image analysis.
-    """
-    model = resolve_vision_model()
+def _require_openai_api_key() -> str:
+    """Resolve OpenAI key at call time: env first, then admin SystemSettings."""
+    key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if key:
+        return key
+    try:
+        from app.utils.llm_factory import _resolve_stored_api_key
 
+        key = (_resolve_stored_api_key("openai") or "").strip()
+    except Exception:
+        key = ""
+    if key:
+        return key
+    raise ValueError(
+        "OPENAI_API_KEY not found. Set OPENAI_API_KEY in the container env "
+        "or save an OpenAI API key in Admin → Settings."
+    )
+
+
+def create_vision_llm():
+    """
+    Vision LLM for hybrid text+image analysis.
+    QUIZ_VISION_PROVIDER=openai → gpt-4o (or OPENAI_VISION_MODEL).
+    Default / groq → Qwen multimodal on Groq.
+    """
+    provider = (os.getenv("QUIZ_VISION_PROVIDER") or "groq").strip().lower()
+    if provider == "openai":
+        from langchain_openai import ChatOpenAI
+
+        model = (os.getenv("OPENAI_VISION_MODEL") or "gpt-4o").strip() or "gpt-4o"
+        return ChatOpenAI(
+            model=model,
+            api_key=_require_openai_api_key(),
+            temperature=0,
+            max_tokens=min(MAX_VISION_TOKENS, 16384),
+        )
+
+    model = resolve_vision_model()
     return ChatGroq(
         model=model,
         api_key=_require_groq_api_key(),
@@ -620,9 +652,9 @@ def create_vision_llm() -> ChatGroq:
     )
 
 
-def create_structured_llm(llm: ChatGroq, schema_model: type[BaseModel]):
+def create_structured_llm(llm, schema_model: type[BaseModel]):
     """
-    Bind Groq native JSON-schema mode (not tool calling).
+    Bind native JSON-schema mode (not tool calling).
     """
 
     return llm.bind(
