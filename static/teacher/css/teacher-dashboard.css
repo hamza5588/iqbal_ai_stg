@@ -665,3 +665,51 @@ table.td-data tr.td-expanded > td { background: #f5f9ff; }
 .td-form-grid.td-class-edit-grid { grid-template-columns: 1.4fr 1fr; }
 .td-class-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .td-class-edit .td-field input, .td-class-edit .td-field select, .td-class-edit .td-field textarea { box-sizing: border-box; width: 100%; }
+
+/* ── Quiz Results → Quiz Analysis (teacher-analytics.js, td-qa-*) ── */
+.td-qa { padding: 14px 16px 4px; border-bottom: 1px solid var(--td-line); }
+.td-qa-title { margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+.td-qa-title i { color: var(--td-blue-700); }
+.td-qa-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.td-qa-tab { border: 1px solid var(--td-line); background: #fff; color: var(--td-ink); border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.td-qa-tab.active { background: var(--td-blue-700); border-color: var(--td-blue-700); color: #fff; }
+.td-qa-body { margin-bottom: 10px; }
+.td-qa-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.td-qa-stat { background: var(--td-blue-50); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.td-qa-stat b { font-size: 20px; color: var(--td-ink); }
+.td-qa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.td-qa-split { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--td-line); min-width: 100px; margin: 8px 0; }
+.td-qa-split-empty { opacity: .5; }
+.td-qa-c { background: var(--td-green); }
+.td-qa-i { background: var(--td-red); }
+.td-qa-s { background: #cbd5e1; }
+.td-qa-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+.td-qa-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.td-qa-dist-row { display: grid; grid-template-columns: 70px 1fr 30px; gap: 10px; align-items: center; font-size: 13px; margin: 6px 0; }
+.td-qa-band { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.td-qa-strong { background: var(--td-green-bg); color: var(--td-green); }
+.td-qa-dev { background: var(--td-amber-bg); color: var(--td-amber); }
+.td-qa-weak { background: var(--td-red-bg); color: var(--td-red); }
+.td-qa-low { background: #f1f5f9; color: var(--td-muted); }
+.td-qa-table td { vertical-align: top; }
+.td-qa-qtext { max-width: 360px; }
+.td-qa-qdetail td { background: #f8fafc; }
+.td-qa-opt { display: grid; grid-template-columns: 26px minmax(120px, 2fr) minmax(80px, 1fr) 34px; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+.td-qa-opt-label { font-weight: 700; color: var(--td-muted); }
+.td-qa-opt-right .td-qa-opt-label, .td-qa-opt-right .td-qa-opt-text { color: var(--td-green); font-weight: 700; }
+.td-qa-card-strong h4 i { color: var(--td-green); }
+.td-qa-card-weak h4 i { color: var(--td-red); }
+.td-qa-list { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; }
+.td-qa-list li { margin: 4px 0; }
+.td-qa-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.td-qa-chip { background: var(--td-red-bg); color: #991b1b; border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.td-qa-picker { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 16px 0; }
+.td-qa-picker .td-select { min-width: 260px; }
+#tdQuizList .td-qa { border-bottom: 0; }
+.td-qa-area-row { padding: 10px 0; border-bottom: 1px solid var(--td-line); display: flex; flex-direction: column; gap: 6px; }
+.td-qa-area-row:last-child { border-bottom: 0; }
+.td-qa-area-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.td-qa-area-pct { margin-left: auto; }
+.td-qa-area-strong .td-qa-area-pct { color: var(--td-green); }
+.td-qa-area-weak .td-qa-area-pct { color: var(--td-red); }
+.td-qa .td-progress-fill.green { background: var(--td-green); }
