@@ -3,13 +3,14 @@ Admin routes for system management
 Provides comprehensive admin functionality including user management,
 RAG prompt management, coupon management, and lesson management.
 """
-from flask import Blueprint, request, jsonify, session, render_template
+from flask import Blueprint, request, jsonify, session, render_template, send_file
 from app.utils.auth import login_required
 from app.rbac.decorators import admin_only
 from app.models import UserModel
 from app.models.models import LessonModel
 from app.utils.db import get_db
 from app.utils.passwords import hash_password, password_problem
+from app.utils.schools import school_name_problem
 import re
 from app.models.database_models import (
     User as DBUser,
@@ -89,6 +90,16 @@ def is_admin():
         return user_model.is_admin()
     except:
         return False
+
+
+# ==================== TARGET PDF QUESTION BANK REVIEW ====================
+
+@bp.route('/target-bank')
+@login_required
+@admin_only
+def target_bank_review():
+    """Review extracted Target PDF MCQs (page preview, rendering, checks) before publishing."""
+    return render_template('admin/target_bank_review.html')
 
 
 # ==================== DASHBOARD ====================
@@ -214,6 +225,7 @@ def list_users():
                     DBUser.username.ilike(like, escape='\\'),
                     DBUser.useremail.ilike(like, escape='\\'),
                     DBUser.full_name.ilike(like, escape='\\'),
+                    DBUser.school_name.ilike(like, escape='\\'),
                 )
             )
         
@@ -229,6 +241,7 @@ def list_users():
                 'id': user.id,
                 'username': user.username,
                 'full_name': user.full_name or user.username,
+                'school_name': user.school_name or '',
                 'useremail': user.useremail,
                 'role': user.role,
                 'class_standard': user.class_standard or '',
@@ -261,6 +274,7 @@ def create_user():
             return jsonify({'success': False, 'error': 'A JSON body is required'}), 400
         username = _text(data.get('username'))
         full_name = _text(data.get('full_name') or data.get('name')) or username
+        school_name = data.get('school_name')
         useremail = _text(data.get('useremail'))
         password = data.get('password') if isinstance(data.get('password'), str) else ''
         role = _text(data.get('role')) or 'student'
@@ -276,7 +290,8 @@ def create_user():
 
         problem = (
             _username_problem(username) or _email_problem(useremail) or password_problem(password)
-            or _name_problem(full_name) or _class_standard_problem(class_standard, role)
+            or _name_problem(full_name) or school_name_problem(school_name)
+            or _class_standard_problem(class_standard, role)
         )
         if problem:
             return jsonify({'success': False, 'error': problem}), 400
@@ -300,6 +315,7 @@ def create_user():
             groq_api_key='',
             role=role,
             full_name=full_name or username,
+            school_name=school_name.strip(),
         )
         
         return jsonify({
@@ -332,6 +348,7 @@ def get_user(user_id):
                 'id': user.id,
                 'username': user.username,
                 'full_name': user.full_name or user.username,
+                'school_name': user.school_name or '',
                 'useremail': user.useremail,
                 'role': user.role,
                 'class_standard': user.class_standard or '',
@@ -377,6 +394,9 @@ def update_user(user_id):
             problem = problem or ('Email already exists' if clash else '')
         if 'full_name' in data:
             problem = problem or _name_problem(_text(data['full_name']), required=True)
+        if 'school_name' in data:
+            # Existing accounts may predate school collection; retain edit access.
+            problem = problem or school_name_problem(data['school_name'], required=bool(user.school_name))
         if data.get('password'):
             problem = problem or password_problem(str(data['password']))
         if 'class_standard' in data:
@@ -391,6 +411,8 @@ def update_user(user_id):
             user.username = _text(data['username'])
         if 'full_name' in data:
             user.full_name = _text(data['full_name'])
+        if 'school_name' in data:
+            user.school_name = _text(data['school_name']) or None
         if 'useremail' in data:
             user.useremail = _text(data['useremail'])
         if data.get('password'):
@@ -1415,6 +1437,122 @@ def set_stress_test_mode():
 def llm_telemetry_page():
     """LLM usage, cost, and latency analytics."""
     return render_template('admin/llm_telemetry.html')
+
+
+# ==================== PDF EXTRACTION INSPECTOR ====================
+
+
+@bp.route('/pdf-extraction-inspector', methods=['GET'])
+@login_required
+@admin_only
+def pdf_extraction_inspector_page():
+    """Admin tool: upload a PDF and compare original vs extracted text."""
+    return render_template('admin/pdf_extraction_inspector.html')
+
+
+@bp.route('/pdf-extraction-inspector/extract', methods=['POST'])
+@login_required
+@admin_only
+def pdf_extraction_inspector_extract():
+    """
+    Run the Lesson/Quiz ingest text-extraction pipeline on an uploaded PDF
+    (loaders + hybrid + tables) without indexing into RAG.
+    """
+    from app.services.admin.pdf_extraction_inspector import (
+        extract_pdf_text_like_ingest,
+        store_inspector_pdf,
+        wipe_user_inspector_files,
+    )
+
+    try:
+        user_id = session.get('user_id')
+        if not user_id:
+            return jsonify({'success': False, 'error': 'Not authenticated'}), 401
+
+        if 'file' not in request.files and 'pdf' not in request.files:
+            return jsonify({'success': False, 'error': 'No PDF file uploaded. Use field name "file".'}), 400
+
+        file = request.files.get('file') or request.files.get('pdf')
+        if not file or not file.filename:
+            return jsonify({'success': False, 'error': 'No file selected'}), 400
+
+        filename = file.filename
+        if not filename.lower().endswith('.pdf'):
+            return jsonify({'success': False, 'error': 'Only PDF files are supported'}), 400
+
+        max_mb = int(os.getenv('MAX_RAG_PDF_MB', '100'))
+        file.seek(0, os.SEEK_END)
+        size_bytes = file.tell()
+        file.seek(0)
+        size_mb = size_bytes / (1024 * 1024)
+        if size_mb > max_mb:
+            return jsonify({
+                'success': False,
+                'error': (
+                    f'PDF is too large ({size_mb:.1f} MB). '
+                    f'Maximum allowed size is {max_mb} MB.'
+                ),
+            }), 400
+
+        file_bytes = file.read()
+        if not file_bytes:
+            return jsonify({'success': False, 'error': 'Uploaded file is empty'}), 400
+
+        # Clear prior preview PDFs for this admin so temp files do not accumulate.
+        wipe_user_inspector_files(user_id)
+
+        result = extract_pdf_text_like_ingest(file_bytes, filename=filename)
+        token = store_inspector_pdf(
+            file_bytes=file_bytes,
+            filename=result['filename'],
+            user_id=user_id,
+        )
+
+        return jsonify({
+            'success': True,
+            'filename': result['filename'],
+            'num_pages': result['num_pages'],
+            'char_count': result['char_count'],
+            'processing_time_seconds': result['processing_time_seconds'],
+            'extraction_method': result['extraction_method'],
+            'warnings': result['warnings'],
+            'full_text': result['full_text'],
+            'pages': result['pages'],
+            'pdf_token': token,
+            'pdf_url': f'/admin/pdf-extraction-inspector/pdf/{token}',
+        })
+    except ValueError as e:
+        logger.warning('PDF extraction inspector failed (validation): %s', e)
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        logger.error('PDF extraction inspector failed: %s', e, exc_info=True)
+        return jsonify({'success': False, 'error': f'Extraction failed: {e}'}), 500
+
+
+@bp.route('/pdf-extraction-inspector/pdf/<token>', methods=['GET'])
+@login_required
+@admin_only
+def pdf_extraction_inspector_pdf(token):
+    """Serve a temporarily stored inspector PDF for the left-panel viewer."""
+    from app.services.admin.pdf_extraction_inspector import resolve_inspector_pdf
+
+    user_id = session.get('user_id')
+    if not user_id:
+        return jsonify({'success': False, 'error': 'Not authenticated'}), 401
+
+    resolved = resolve_inspector_pdf(token, user_id)
+    if not resolved:
+        return jsonify({'success': False, 'error': 'PDF not found or expired. Re-upload the file.'}), 404
+
+    path, filename = resolved
+    response = send_file(
+        path,
+        mimetype='application/pdf',
+        as_attachment=False,
+        download_name=filename,
+    )
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @bp.route('/llm-telemetry/api/summary', methods=['GET'])

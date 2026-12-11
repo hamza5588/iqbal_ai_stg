@@ -305,6 +305,15 @@ def create_app():
                 import traceback
                 print("Failed to initialize Lesson Q&A LangGraph:", e)
                 traceback.print_exc()
+            # Gunicorn creates the Flask app independently in every worker. Loading the
+            # existing cross-encoder here removes the first-query cold start without
+            # changing its model, inputs, scores, or ranking behavior.
+            try:
+                from app.utils.rag_vectorstore import preload_cross_encoder
+                if not preload_cross_encoder():
+                    logger.warning("RAG cross-encoder was not preloaded; lazy loading remains available")
+            except Exception:
+                logger.warning("RAG cross-encoder startup preload failed", exc_info=True)
     
     # Register blueprints (import here to avoid circular imports)
     from app.routes.auth import bp as auth_bp
@@ -317,6 +326,7 @@ def create_app():
     from app.routes.rag_routes import bp as rag_bp
     from app.routes.subscription import bp as subscription_bp
     from app.routes.admin_routes import bp as admin_bp
+    from app.routes.student_reporting_routes import bp as student_reporting_bp
     from app.routes.load_test_routes import bp as load_test_bp
 
     # Register blueprints with appropriate prefixes
@@ -330,6 +340,9 @@ def create_app():
     app.register_blueprint(rag_bp, url_prefix='/api/rag')
     app.register_blueprint(subscription_bp, url_prefix='/subscription')
     app.register_blueprint(admin_bp)
+    app.register_blueprint(student_reporting_bp)
+    from app.routes.tutor_usage_routes import bp as tutor_usage_bp
+    app.register_blueprint(tutor_usage_bp)
     app.register_blueprint(load_test_bp, url_prefix='/api/load-test')
     from app.routes.consultant_routes import bp as consultant_bp
     app.register_blueprint(consultant_bp, url_prefix='/api/consultant')

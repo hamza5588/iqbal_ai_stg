@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 {# Admin Console shell: shared <head>, top bar, grouped sidebar and shell scripts.
-   Child templates set `ad_page` ('dashboard' | 'load_testing' | 'llm_telemetry') and fill:
+   Child templates set `ad_page` ('dashboard' | 'load_testing' | 'llm_telemetry' | 'pdf_extraction_inspector') and fill:
    title · head_extra · content (inside the content column) · after_main (modals, toasts) · scripts. #}
 <head>
     <meta charset="UTF-8">
@@ -13,7 +13,7 @@
     {% block head_extra %}{% endblock %}
     {% include 'partials/platform_theme_head.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/iqbal-new-ui.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='admin/css/admin-console.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='admin/css/admin-console.css') }}?v=20261022usage2">
 </head>
 
 <body class="ad-body nu-page">
