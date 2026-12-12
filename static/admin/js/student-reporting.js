@@ -168,31 +168,91 @@
       await window.loadStudentReports();
     } catch (err) { document.getElementById('sr-error').textContent = err.message; }
   };
+  // Segmented group buttons drive the hidden #sr-group select that reportPayload() reads.
+  document.querySelectorAll('input[name="sr-group-choice"]').forEach(radio => radio.addEventListener('change', event => {
+    document.getElementById('sr-group').value = event.target.value;
+  }));
+  const GROUP_LABEL = { controlled: 'Controlled · Without IqbalAI', uncontrolled: 'Uncontrolled · With IqbalAI', both: 'Both groups' };
+  const fmtDate = value => {
+    const date = new Date(value + 'T00:00:00');
+    return isNaN(date) ? String(value) : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+  const fmtSeconds = seconds => {
+    const total = Math.round(Number(seconds) || 0);
+    if (!total) return '—';
+    const m = Math.floor(total / 60), s = total % 60;
+    return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : (m ? m + 'm ' + (s ? s + 's' : '') : s + 's').trim();
+  };
+  function scoreTone(score) {
+    if (score == null) return '';
+    return score >= 0.7 ? 'good' : score >= 0.5 ? 'mid' : 'low';
+  }
+  function statTile(icon, label, value, tone) {
+    return '<div class="sr-kpi' + (tone ? ' sr-tone-' + tone : '') + '"><span class="sr-kpi-ic"><i class="fas ' + icon + '"></i></span>' +
+      '<div><span>' + esc(label) + '</span><strong>' + value + '</strong></div></div>';
+  }
+  function renderFiles(files) {
+    if (!files.length) {
+      return '<div class="sr-empty-state sr-compact"><i class="fas fa-inbox"></i><strong>No submitted attempts match these filters</strong>' +
+        '<span>No workbook will be generated. Try another date, group or assessment.</span></div>';
+    }
+    return '<h4 class="sr-h4">Excel files <span class="sr-count">' + files.length + '</span></h4>' +
+      '<p class="ad-help sr-tight">One file per quiz title and day; all classes of the same quiz merge into one file.</p>' +
+      '<ul class="sr-files">' + files.map(item => {
+        const name = item.filename || (item.group + '_' + item.test_type + '_' + item.test_date + '.xlsx');
+        const merged = item.assessment_ids && item.assessment_ids.length > 1 ? '<span class="sr-chip">' + item.assessment_ids.length + ' classes merged</span>' : '';
+        return '<li><span class="sr-file-ic"><i class="fas fa-file-excel"></i></span><div class="sr-file-main"><strong>' + esc(name) + '</strong>' +
+          '<span>' + (item.title ? esc(item.title) + ' · ' : '') + esc(item.test_type || '') + ' · ' + esc(fmtDate(item.test_date)) + '</span></div>' +
+          '<div class="sr-file-meta"><span class="sr-chip">' + item.rows + ' students</span>' +
+          (item.question_rows ? '<span class="sr-chip">' + item.question_rows + ' question rows</span>' : '') + merged + '</div></li>';
+      }).join('') + '</ul>';
+  }
+  function renderTiming(timing) {
+    const students = (timing && timing.students) || [];
+    if (!students.length) return '';
+    const rows = students.map(s => {
+      const quizzes = s.quizzes || [];
+      const quizText = quizzes.length ? quizzes.map(q => esc((q.test_type || 'Quiz') + (q.test_date ? ' ' + fmtDate(q.test_date) : '')) + ': ' +
+        (q.wall_clock_minutes != null ? esc(q.wall_clock_minutes) + ' min' : 'n/a')).join('<br>') : '—';
+      const dwell = quizzes.reduce((sum, q) => sum + (Number(q.question_dwell_total_seconds) || 0), 0);
+      return '<tr><td><strong>' + esc(s.name || s.email || ('Student ' + s.student_id)) + '</strong>' + (s.name && s.email ? '<div class="ad-help sr-tight">' + esc(s.email) + '</div>' : '') + '</td>' +
+        '<td>' + fmtSeconds(s.learning_chat_seconds) + '</td><td>' + fmtSeconds(s.ai_guided_practice_seconds) + '</td>' +
+        '<td class="sr-nowrap">' + quizText + '</td><td>' + fmtSeconds(dwell) + '</td></tr>';
+    }).join('');
+    return '<details class="sr-timing"' + (students.length <= 8 ? ' open' : '') + '><summary><h4 class="sr-h4">Time spent per student <span class="sr-count">' + students.length + '</span></h4></summary>' +
+      '<div class="ad-table-scroll"><table class="ad-table sr-table"><thead><tr><th>Student</th><th>Learning Chat</th><th>AI-Guided Practice</th><th>Quiz time</th><th>Question time</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div></details>';
+  }
   window.studentReportsPreview = async function studentReportsPreview() {
     const target = document.getElementById('sr-preview'), error = document.getElementById('sr-error');
-    error.textContent = ''; target.innerHTML = '<p>Building preview...</p>';
+    error.textContent = '';
+    target.innerHTML = '<div class="sr-loading" role="status"><span></span><span></span><span></span><p>Building preview…</p></div>';
     try {
       const data = await readJson(await fetch('/admin/student-reporting/preview', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(reportPayload()) }));
-      const score = data.average_score == null ? 'Unavailable' : (data.average_score * 100).toFixed(2) + '%';
       const filters = data.filters;
-      target.innerHTML = '<p><strong>Selection:</strong> ' + esc(filters.group.replace('_', ' ')) + ' · ' + esc(filters.start) + (filters.end !== filters.start ? ' to ' + esc(filters.end) : '') + '</p>' +
-        '<p class="ad-help"><strong>Date rule:</strong> ' + esc(data.attempt_rule) + '</p>' +
-        '<div class="sr-stat-grid"><div class="sr-stat"><span>Students</span><strong>' + data.matching_students + '</strong></div><div class="sr-stat"><span>Attempts</span><strong>' + data.attempts + '</strong></div><div class="sr-stat"><span>Average score</span><strong>' + score + '</strong></div></div>' +
-        (data.files.length ? '<h4>Analytics-ready quiz files</h4><p>Same quiz title on the same day merges into one Excel (all teachers/classes together), named like <code>Controlled_Baseline_YYYY-MM-DD.xlsx</code>. Different quiz titles still get separate files / a ZIP. Includes quiz wall-clock time, per-MCQ dwell, Learning Chat, and AI-Guided Practice totals.</p><ul>' + data.files.map(item => '<li>' + esc(item.filename || (item.group + '_' + item.test_type + '_' + item.test_date + '.xlsx')) + ' — ' + item.rows + ' student row(s)' + (item.question_rows ? ' · ' + item.question_rows + ' question row(s)' : '') + (item.assessment_ids && item.assessment_ids.length > 1 ? ' · merged ' + item.assessment_ids.length + ' class copies' : '') + '</li>').join('') + '</ul>' : '<p class="sr-empty">No matching submitted attempts. No workbook will be generated.</p>') +
-        (data.time_tracking && data.time_tracking.students && data.time_tracking.students.length ? '<h4>Time tracking</h4><ul>' + data.time_tracking.students.map(function (s) {
-          var quizzes = (s.quizzes || []).map(function (q) {
-            return esc((q.test_type || 'Quiz') + ' ' + (q.test_date || '')) + ': ' +
-              (q.wall_clock_minutes != null ? q.wall_clock_minutes + ' min quiz' : 'quiz time n/a') +
-              ', ' + (q.question_dwell_total_seconds || 0) + 's question dwell' +
-              ', chat ' + (q.learning_chat_seconds || 0) + 's' +
-              ', practice ' + (q.ai_guided_practice_seconds || 0) + 's';
-          }).join('; ');
-          return '<li><strong>' + esc(s.name || s.email || ('Student ' + s.student_id)) + '</strong> — chat ' +
-            esc(s.learning_chat_hms || '0:00:00') + ', practice ' + esc(s.ai_guided_practice_hms || '0:00:00') +
-            (quizzes ? '<div class="ad-help">' + quizzes + '</div>' : '') + '</li>';
-        }).join('') + '</ul>' : '') +
-        (data.warnings.length ? '<div class="sr-warning"><strong>Missing data warnings</strong><ul>' + data.warnings.map(item => '<li>' + esc(item) + '</li>').join('') + '</ul></div>' : '<p class="sr-ok">All requested report data is available.</p>');
-    } catch (err) { error.textContent = err.message; target.innerHTML = '<p>Preview could not be generated.</p>'; }
+      const score = data.average_score == null ? '—' : (data.average_score * 100).toFixed(1) + '%';
+      const range = fmtDate(filters.start) + (filters.end !== filters.start ? ' – ' + fmtDate(filters.end) : '');
+      const groupKey = String(filters.group || '').toLowerCase();
+      target.innerHTML =
+        '<div class="sr-summary-bar"><span class="sr-badge sr-' + esc(groupKey === 'both' ? 'unassigned' : groupKey) + '">' + esc(GROUP_LABEL[groupKey] || filters.group.replace('_', ' ')) + '</span>' +
+        '<span class="sr-chip"><i class="far fa-calendar"></i>' + esc(range) + '</span>' +
+        (filters.school ? '<span class="sr-chip"><i class="fas fa-school"></i>' + esc(filters.school) + '</span>' : '') + '</div>' +
+        '<div class="sr-kpis">' +
+          statTile('fa-user-graduate', 'Students', data.matching_students) +
+          statTile('fa-clipboard-check', 'Submitted attempts', data.attempts) +
+          statTile('fa-bullseye', 'Average score', score, scoreTone(data.average_score)) +
+          statTile('fa-file-excel', 'Excel files', data.files.length) +
+        '</div>' +
+        (data.warnings.length
+          ? '<div class="sr-callout sr-callout-warn"><i class="fas fa-exclamation-triangle"></i><div><strong>Some data is missing</strong><ul>' + data.warnings.map(item => '<li>' + esc(item) + '</li>').join('') + '</ul></div></div>'
+          : '<div class="sr-callout sr-callout-ok"><i class="fas fa-check-circle"></i><div><strong>All requested data is available.</strong> The Excel is ready to generate.</div></div>') +
+        renderFiles(data.files) +
+        renderTiming(data.time_tracking) +
+        '<p class="ad-help sr-rule"><i class="fas fa-info-circle"></i> ' + esc(data.attempt_rule) + '</p>';
+    } catch (err) {
+      error.textContent = err.message;
+      target.innerHTML = '<div class="sr-empty-state sr-compact"><i class="fas fa-exclamation-circle"></i><strong>Preview could not be generated</strong><span>' + esc(err.message) + '</span></div>';
+    }
   };
   window.studentReportsDownload = async function studentReportsDownload() {
     const button = document.getElementById('sr-download'), error = document.getElementById('sr-error');
