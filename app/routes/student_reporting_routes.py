@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, request, send_file, session
 
 from app.models.database_models import User
 from app.models.lms_models import StudentStudyGroupAudit
-from app.rbac.decorators import admin_only
+from app.rbac.decorators import admin_only, admin_section_required
 from app.services.student_reporting_service import (
     assign_students,
     build_report,
@@ -149,7 +149,7 @@ def groups_import_apply():
 
 
 @bp.get("/student-reporting/options")
-@admin_only
+@admin_section_required("student-reports")
 def report_options():
     try:
         return jsonify(success=True, **reporting_options(get_db(), request.args.get("cohort")))
@@ -158,7 +158,7 @@ def report_options():
 
 
 @bp.put("/student-reporting/assessments/<int:assessment_id>/classification")
-@admin_only
+@admin_section_required("student-reports")
 def report_classification(assessment_id):
     db = get_db()
     try:
@@ -178,7 +178,7 @@ def report_classification(assessment_id):
 
 
 @bp.post("/student-reporting/preview")
-@admin_only
+@admin_section_required("student-reports")
 def report_preview():
     try:
         report = build_report(get_db(), _body())
@@ -234,7 +234,7 @@ def report_preview():
 
 
 @bp.post("/student-reporting/export")
-@admin_only
+@admin_section_required("student-reports")
 def report_export():
     try:
         report = build_report(get_db(), _body())

@@ -1,0 +1,29 @@
+{# Home of the limited "Admin" (sub_admin) role: links to the sections it may open.
+   Uses the id dashboard-section so the sidebar "Dashboard" link and showSection('dashboard') land here. #}
+{% set _home_cards = [
+  ('diagnostic', 'Diagnostic Assessment', 'Upload, review and publish diagnostic assessments.', 'fa-stethoscope', ''),
+  ('student-reports', 'Student Performance', 'Preview assessment results and download the Excel report.', 'fa-file-excel', 'green'),
+  ('daily-usage', 'Daily Usage', 'See students’ daily AI Tutor time and download it.', 'fa-clock', 'amber'),
+  ('analytics', 'Analytics', 'Upload result files to compare controlled and uncontrolled groups.', 'fa-chart-pie', 'purple'),
+] %}
+<div id="dashboard-section" class="section">
+    <div class="ad-hero">
+        <div>
+            <h2>Welcome back, {{ session.get('username') or 'Admin' }}</h2>
+            <p>Open a section to get started.</p>
+        </div>
+        <span class="ad-date-chip"><i class="far fa-calendar"></i><span id="adTodayLabel"></span></span>
+    </div>
+
+    <div class="ad-stat-grid">
+        {% for key, title, desc, icon, tone in _home_cards if key in ad_sections %}
+        <div class="ad-stat">
+            <div class="ad-stat-top">
+                <div class="ad-stat-ic {{ tone }}"><i class="fas {{ icon }}"></i></div>
+                <div><h4>{{ title }}</h4><p class="ad-help">{{ desc }}</p></div>
+            </div>
+            <button type="button" class="ad-stat-link" onclick="adGo('{{ key }}')">Open {{ title }} <i class="fas fa-arrow-right"></i></button>
+        </div>
+        {% endfor %}
+    </div>
+</div>

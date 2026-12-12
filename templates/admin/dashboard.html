@@ -4,6 +4,8 @@
 {% set ad_page = 'dashboard' %}
 
 {% block content %}
+  {% if ad_sections is none %}
+    {# Super Admin: every section, as before #}
     <!-- Server-rendered counts for the overview -->
     <script id="dashboard-stats-data"
                 type="application/json">{{ stats | tojson | default('{}') | safe }}</script>
@@ -14,6 +16,7 @@
     {% include 'admin/sections/daily_usage.html' %}
     {% include 'admin/sections/student_groups.html' %}
     {% include 'admin/sections/student_reports.html' %}
+    {% include 'admin/sections/analytics.html' %}
     {% include 'admin/sections/prompts.html' %}
     {% include 'admin/sections/coupons.html' %}
     {% include 'admin/sections/lessons.html' %}
@@ -21,6 +24,14 @@
     {% include 'admin/sections/diagnostic.html' %}
     {% include 'admin/sections/theme.html' %}
     {% include 'admin/sections/settings.html' %}
+  {% else %}
+    {# Limited Admin: its home plus only the sections it may open #}
+    {% include 'admin/sections/sub_admin_home.html' %}
+    {% if 'daily-usage' in ad_sections %}{% include 'admin/sections/daily_usage.html' %}{% endif %}
+    {% if 'student-reports' in ad_sections %}{% include 'admin/sections/student_reports.html' %}{% endif %}
+    {% if 'analytics' in ad_sections %}{% include 'admin/sections/analytics.html' %}{% endif %}
+    {% if 'diagnostic' in ad_sections %}{% include 'admin/sections/diagnostic.html' %}{% endif %}
+  {% endif %}
 {% endblock %}
 
 {% block after_main %}
@@ -49,8 +60,8 @@
     <script src="https://cdn.jsdelivr.net/npm/mathlive@0.105.3/mathlive.min.js"></script>
     <script src="{{ url_for('static', filename='lms/lms-core.js') }}?v=20261121ur1-me1209"></script>
     <script src="{{ url_for('static', filename='admin/js/daily-usage.js') }}?v=20261022usage3-me1209"></script>
-    <script src="{{ url_for('static', filename='admin/js/student-reporting.js') }}?v=20261103reports4-me1209"></script>
-    <script src="{{ url_for('static', filename='admin/js/admin-dashboard.js') }}?v=20261128approvals1"></script>
+    <script src="{{ url_for('static', filename='admin/js/student-reporting.js') }}?v=20261212subadmin1"></script>
+    <script src="{{ url_for('static', filename='admin/js/admin-dashboard.js') }}?v=20261212subadmin1"></script>
     <script src="{{ url_for('static', filename='admin/lms-admin-diagnostic.js') }}?v=20261112aigp1-me1209"></script>
     <script src="{{ url_for('static', filename='admin/admin-theme.js') }}?v=me1209"></script>
 {% endblock %}

@@ -123,7 +123,15 @@ ROLE_PERMISSIONS: dict[Role, Set[Permissions]] = {
         Permissions.VIEW_CLASS_PERFORMANCE,
         Permissions.MANAGE_QUESTION_BANK,
         Permissions.TAKE_ASSESSMENT,
-    }
+    },
+
+    # Limited "Admin": only the diagnostic tools (plus its own profile). Its
+    # report sections are guarded by admin_section_required, not permissions.
+    Role.SUB_ADMIN: {
+        Permissions.VIEW_MY_PROFILE,
+        Permissions.EDIT_MY_PROFILE,
+        Permissions.CREATE_DIAGNOSTIC,
+    },
 }
 
 

@@ -1147,7 +1147,7 @@ def student_dashboard():
     Teachers/admins are redirected to their canonical dashboards.
     """
     role = session.get('role')
-    if role == 'admin':
+    if role in ('admin', 'sub_admin'):
         return redirect('/admin/')
     if role == 'teacher':
         return redirect(url_for('chat.teacher_dashboard'))

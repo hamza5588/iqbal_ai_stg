@@ -18,7 +18,7 @@
       <i class="fas fa-chevron-down ad-caret"></i>
     </div>
     <div class="ad-avatar-menu" id="adAvatarMenu" hidden>
-      <div class="ad-am-head"><b>{{ ad_user }}</b><span>Administrator</span></div>
+      <div class="ad-am-head"><b>{{ ad_user }}</b><span>{{ ad_role_label if ad_role_label is defined else 'Administrator' }}</span></div>
       <a href="/"><i class="fas fa-home"></i> Back to App</a>
       <a href="/auth/logout" class="danger"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </div>

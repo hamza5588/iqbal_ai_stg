@@ -65,6 +65,12 @@ function adSetUserRole(role) {
     loadUsers();
 }
 
+// Analytics: load the dashboard frame the first time the section opens.
+function adLoadAnalytics() {
+    const frame = document.getElementById('adAnalyticsFrame');
+    if (frame && !frame.getAttribute('src')) frame.setAttribute('src', frame.dataset.src);
+}
+
 // Section navigation
 function showSection(sectionName) {
     const target = document.getElementById(sectionName + '-section');
@@ -104,6 +110,8 @@ function showSection(sectionName) {
         loadDocuments();
     } else if (sectionName === 'diagnostic') {
         loadAdminDiagnostics();
+    } else if (sectionName === 'analytics') {
+        adLoadAnalytics();
     } else if (sectionName === 'theme') {
         loadAdminThemeSettings();
     } else if (sectionName === 'settings') {
@@ -146,7 +154,9 @@ function adEsc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-const AD_ROLE_TONE = { admin: 'navy', teacher: 'green', student: 'purple' };
+const AD_ROLE_TONE = { admin: 'navy', sub_admin: 'navy', teacher: 'green', student: 'purple' };
+// Stored 'admin' is the Super Admin; 'sub_admin' is the limited Admin.
+const AD_ROLE_LABEL = { admin: 'Super Admin', sub_admin: 'Admin', teacher: 'teacher', student: 'student' };
 
 const AD_ICON_BASE = '/static/admin/icons/';
 
@@ -175,7 +185,7 @@ function renderUsersTable(users) {
             <td><div class="ad-user-cell"><span class="ad-initial ${tone}">${adEsc((user.full_name || user.username || '?').charAt(0).toUpperCase())}</span><span><b>${adEsc(user.full_name || user.username)}</b><br><small class="muted">${adEsc(user.username)}</small></span></div></td>
             <td>${adEsc(user.school_name || 'Not provided')}</td>
             <td class="muted">${adEsc(user.useremail)}</td>
-            <td><span class="ad-pill ${tone}">${adEsc(user.role)}</span></td>
+            <td><span class="ad-pill ${tone}">${adEsc(AD_ROLE_LABEL[user.role] || user.role)}</span></td>
             <td><span class="ad-pill ${tier === 'free' ? 'grey' : ''}">${adEsc(tier)}</span></td>
             <td class="actions">
                 <button type="button" onclick="editUser(${user.id})" class="ad-icon-btn" title="Edit user" aria-label="Edit ${adEsc(user.username)}"><i class="fas fa-pen"></i></button>
@@ -230,7 +240,7 @@ async function loadApprovals() {
                 <td><div class="ad-user-cell"><span class="ad-initial ${tone}">${adEsc((u.full_name || u.username || '?').charAt(0).toUpperCase())}</span><span><b>${adEsc(u.full_name || u.username)}</b><br><small class="muted">${adEsc(u.username)}</small></span></div></td>
                 <td>${adEsc(u.school_name || 'Not provided')}</td>
                 <td class="muted">${adEsc(u.useremail)}</td>
-                <td><span class="ad-pill ${tone}">${adEsc(u.role)}</span></td>
+                <td><span class="ad-pill ${tone}">${adEsc(AD_ROLE_LABEL[u.role] || u.role)}</span></td>
                 <td class="muted">${adEsc(when)}</td>
                 <td class="actions">${approveBtn} ${rejectBtn}</td>
             </tr>`;

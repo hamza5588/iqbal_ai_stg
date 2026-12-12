@@ -7,7 +7,10 @@
     ('approvals', 'Account Approvals', 'fa-user-check', None),
     ('student-groups', 'Student Groups', 'fa-user-tag', None),
   ]),
-  ('Reports', [('student-reports', 'Student Performance', 'fa-file-excel', None)]),
+  ('Reports', [
+    ('student-reports', 'Student Performance', 'fa-file-excel', None),
+    ('analytics', 'Analytics', 'fa-chart-pie', None),
+  ]),
   ('Learning content', [
     ('lessons', 'Lessons', 'fa-book-open', None),
     ('documents', 'Documents', 'fa-file-pdf', None),
@@ -27,8 +30,13 @@
     ('llm_telemetry', 'LLM Telemetry', 'fa-coins', '/admin/llm-telemetry'),
   ]),
 ] %}
+{# ad_sections (admin blueprint context): None = Super Admin sees everything;
+   otherwise the limited Admin sees Dashboard plus its allowed sections only. #}
+{% set ad_allowed = ad_sections if ad_sections is defined else none %}
 <aside class="ad-sidebar" id="adSidebar" aria-label="Admin sections">
-  {% for group, items in ad_groups %}
+  {% for group, all_items in ad_groups %}
+  {% set items = all_items if ad_allowed is none else (all_items | selectattr(0, 'in', ['dashboard'] + (ad_allowed | list)) | list) %}
+  {% if items %}
   <div class="ad-side-group">
     <span class="ad-side-label">{{ group }}</span>
     {% for key, label, icon, page_href in items %}
@@ -44,6 +52,7 @@
       </a>
     {% endfor %}
   </div>
+  {% endif %}
   {% endfor %}
 </aside>
 <div class="ad-scrim" onclick="adToggleSidebar(false)" hidden></div>

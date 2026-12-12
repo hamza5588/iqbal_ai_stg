@@ -28,10 +28,10 @@ def create_default_admin():
             db.execute(text("""
                 ALTER TABLE users DROP CONSTRAINT IF EXISTS check_user_role;
                 ALTER TABLE users ADD CONSTRAINT check_user_role 
-                CHECK (role IN ('student', 'teacher', 'admin'));
+                CHECK (role IN ('student', 'teacher', 'admin', 'sub_admin'));
             """))
             db.commit()
-            logger.info("Updated check_user_role constraint to include 'admin'")
+            logger.info("Updated check_user_role constraint to include 'admin' and 'sub_admin'")
         except Exception as constraint_error:
             # Constraint update might fail if it doesn't exist or is different
             # This is okay, we'll try to create the user anyway

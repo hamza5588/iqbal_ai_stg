@@ -5,7 +5,7 @@ from functools import wraps
 from flask import session, redirect, url_for, request, jsonify
 import logging
 
-from app.rbac.roles import Role
+from app.rbac.roles import Role, admin_sections_for_role
 from app.rbac.permissions import Permissions, has_permission
 
 logger = logging.getLogger(__name__)
@@ -140,6 +140,29 @@ def permission_required(permission: Permissions | str):
                 return redirect(url_for('chat.index'))
             
             return f(*args, **kwargs)
+        return decorated_function
+    return decorator
+
+
+def admin_section_required(section: str | None = None):
+    """Allow the Super Admin, and the limited Admin for its own sections.
+
+    ``section`` is an Admin Console section key (see SUB_ADMIN_SECTIONS).
+    ``None`` means the console itself: any admin-panel role may open it.
+    """
+    def decorator(f):
+        @wraps(f)
+        @login_required
+        def decorated_function(*args, **kwargs):
+            from app.models import UserModel
+            user_role = UserModel(session['user_id']).get_role()
+            allowed = admin_sections_for_role(user_role)
+            if allowed is None or (allowed and (section is None or section in allowed)):
+                return f(*args, **kwargs)
+            logger.info(f"User {session['user_id']} with role {user_role} attempted to access admin section {section!r}")
+            if _wants_json():
+                return jsonify({'error': 'Admin access required'}), 403
+            return redirect(url_for('chat.index'))
         return decorated_function
     return decorator
 

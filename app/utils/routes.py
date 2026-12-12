@@ -23,7 +23,7 @@ def get_default_route_by_role(role: Optional[str]) -> str:
     """
     normalized = (role or "").strip().lower()
 
-    if normalized == "admin":
+    if normalized in ("admin", "sub_admin"):
         return "/admin/"
     if normalized == "teacher":
         return "/teacher-dashboard"

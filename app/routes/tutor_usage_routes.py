@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, jsonify, request, send_file, session
 
 from app.utils.auth import login_required
-from app.rbac.decorators import admin_only
+from app.rbac.decorators import admin_section_required
 from app.utils.db import get_db
 from app.services.tutor_usage_service import record_heartbeat, daily_report, build_workbook
 
@@ -40,7 +40,7 @@ def heartbeat():
 
 @bp.get('/admin/daily-usage')
 @login_required
-@admin_only
+@admin_section_required('daily-usage')
 def usage_report():
     try:
         page = int(request.args.get('page', '1'))
@@ -57,7 +57,7 @@ def usage_report():
 
 @bp.get('/admin/daily-usage/export.xlsx')
 @login_required
-@admin_only
+@admin_section_required('daily-usage')
 def usage_export():
     try:
         report = daily_report(get_db(), request.args)

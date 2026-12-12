@@ -5,7 +5,8 @@ RAG prompt management, coupon management, and lesson management.
 """
 from flask import Blueprint, request, jsonify, session, render_template
 from app.utils.auth import login_required
-from app.rbac.decorators import admin_only
+from app.rbac.decorators import admin_only, admin_section_required
+from app.rbac.roles import ROLE_LABELS, admin_sections_for_role
 from app.models import UserModel
 from app.models.models import LessonModel
 from app.utils.db import get_db
@@ -41,6 +42,22 @@ import os
 
 logger = logging.getLogger(__name__)
 bp = Blueprint('admin', __name__, url_prefix='/admin')
+
+# Roles a Super Admin may assign. 'admin' is the Super Admin; 'sub_admin' is the
+# limited Admin that only sees the sections in SUB_ADMIN_SECTIONS.
+ASSIGNABLE_ROLES = ('student', 'teacher', 'admin', 'sub_admin')
+
+
+@bp.context_processor
+def _admin_console_role():
+    """Expose the viewer's role and visible sections to the admin templates."""
+    role = session.get('role') or ''
+    return {
+        'ad_role': role,
+        'ad_role_label': ROLE_LABELS.get(role, 'Administrator'),
+        # None = every section (Super Admin); otherwise the allowed section keys.
+        'ad_sections': admin_sections_for_role(role),
+    }
 
 
 def _estimate_tokens_rough(text: str) -> int:
@@ -96,7 +113,7 @@ def is_admin():
 
 @bp.route('/target-bank')
 @login_required
-@admin_only
+@admin_section_required('diagnostic')
 def target_bank_review():
     """Review extracted Target PDF MCQs (page preview, rendering, checks) before publishing."""
     return render_template('admin/target_bank_review.html')
@@ -106,9 +123,12 @@ def target_bank_review():
 
 @bp.route('/')
 @login_required
-@admin_only
+@admin_section_required()
 def dashboard():
     """Admin dashboard"""
+    if session.get('role') != 'admin':
+        # Limited Admin: no platform-wide counts; its home lists its own sections.
+        return render_template('admin/dashboard.html', stats={})
     try:
         db = get_db()
         
@@ -214,7 +234,10 @@ def list_users():
         query = db.query(DBUser)
 
         # Apply role filter
-        if role_filter != 'all':
+        if role_filter == 'admin':
+            # The "Admins" tab lists Super Admins and limited Admins together.
+            query = query.filter(DBUser.role.in_(('admin', 'sub_admin')))
+        elif role_filter != 'all':
             query = query.filter(DBUser.role == role_filter)
 
         # Apply search filter (the term is literal: % and _ are not wildcards)
@@ -287,7 +310,7 @@ def create_user():
         if not username or not useremail or not password.strip():
             return jsonify({'success': False, 'error': 'Username, email, and password are required'}), 400
 
-        if role not in ['student', 'teacher', 'admin']:
+        if role not in ASSIGNABLE_ROLES:
             return jsonify({'success': False, 'error': 'Invalid role'}), 400
 
         problem = (
@@ -462,7 +485,7 @@ def update_user(user_id):
 
         # Validate everything first so a bad field never half-applies the update.
         new_role = _text(data['role']) if 'role' in data else user.role
-        if new_role not in ['student', 'teacher', 'admin']:
+        if new_role not in ASSIGNABLE_ROLES:
             return jsonify({'success': False, 'error': 'Invalid role'}), 400
         if user.role == 'admin' and new_role != 'admin' and _is_last_admin(db, user):
             return jsonify({'success': False, 'error': 'Cannot change the role of the last admin account'}), 400

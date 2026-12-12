@@ -63,7 +63,8 @@
       document.getElementById('sg-tbody').innerHTML = '<tr><td colspan="7">Students could not be loaded.</td></tr>';
     }
   };
-  document.getElementById('sg-check-all').addEventListener('change', event => {
+  // Student Groups is Super Admin only; the limited Admin page has no #sg-check-all.
+  document.getElementById('sg-check-all')?.addEventListener('change', event => {
     document.querySelectorAll('.sg-row-check').forEach(box => { box.checked = event.target.checked; });
     updateSelectedCount();
   });
