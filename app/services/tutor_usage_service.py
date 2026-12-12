@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from app.models.database_models import User, TutorUsageSession, TutorDailyUsage, SystemSettings
+from app.utils.schools import SCHOOL_NAME
 
 REPORT_ZONE = ZoneInfo('Asia/Karachi')
 START_KEY = 'tutor_usage_started_at'
@@ -92,17 +93,6 @@ def parse_window(params, now=None):
     return start, end
 
 
-def selected_schools(params):
-    """Repeated `school` params (request.args) or a single value/list (plain dict)."""
-    values = params.getlist('school') if hasattr(params, 'getlist') else params.get('school')
-    if values is None or isinstance(values, str):
-        values = [values]
-    names = sorted({(v or '').strip() for v in values} - {''})
-    if len(names) > 100:
-        raise ValueError('Select 100 schools or fewer.')
-    return names
-
-
 def load_activity_seconds(db, student_query, start, end):
     """(user_id, local day) -> Learning Chat / AI Guided Practice seconds, from the dwell those
     features already store. Learning Chat keeps no per-question timestamp, so a chat session
@@ -147,9 +137,6 @@ def daily_report(db, params, now=None):
     started = datetime.fromisoformat(setting.value) if setting else None
     start_day = started.replace(tzinfo=timezone.utc).astimezone(REPORT_ZONE).date() if started else None
     query = db.query(User).filter(User.role == 'student')
-    schools_selected = selected_schools(params)
-    if schools_selected:
-        query = query.filter(User.school_name.in_(schools_selected))
     search = (params.get('search') or '').strip()
     if len(search) > 255:
         raise ValueError('Search must be 255 characters or fewer.')
@@ -178,7 +165,7 @@ def daily_report(db, params, now=None):
             day_total = (ms or 0) // 1000 + chat_s + practice_s
             rows.append({'date': day.isoformat(), 'student_id': student.id,
                          'student_name': student.full_name or student.username,
-                         'school_name': student.school_name or 'Not provided',
+                         'school_name': SCHOOL_NAME,
                          'active_seconds': ms // 1000 if ms is not None else None,
                          'coverage': coverage,
                          'learning_chat_seconds': chat_s,
@@ -189,10 +176,9 @@ def daily_report(db, params, now=None):
             if day_total:
                 grand_total += day_total
                 active_ids.add(student.id)
-    schools = [name for (name,) in db.query(User.school_name).filter(User.role == 'student', User.school_name.isnot(None), User.school_name != '').distinct().order_by(User.school_name)]
     return {'rows': rows, 'start': start.isoformat(), 'end': end.isoformat(), 'timezone': 'Asia/Karachi',
             'tracking_started_at': started.isoformat() + 'Z' if started else None,
-            'schools': schools, 'selected_schools': schools_selected, 'total': len(rows), 'student_count': len(ids),
+            'total': len(rows), 'student_count': len(ids),
             'active_students': len(active_ids), 'total_active_seconds': total_ms // 1000,
             'total_seconds': grand_total}
 
@@ -228,7 +214,7 @@ def build_workbook(report):
         cell.fill = PatternFill('solid', fgColor='1D4ED8')
     info = workbook.create_sheet('Report Info')
     for key, value in [('Timezone', report['timezone']), ('Start date', report['start']), ('End date', report['end']),
-                       ('Schools', ', '.join(report.get('selected_schools') or []) or 'All schools'),
+                       ('School', SCHOOL_NAME),
                        ('Tracking started (UTC)', report['tracking_started_at'] or 'Not started'),
                        ('Measurement', 'Visible, focused tutor panel after interaction; pauses after 2 minutes idle.'),
                        ('Coverage', 'The first tracking day is partial. Earlier dates are not tracked.'),

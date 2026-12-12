@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const state = { groupRows: [], importRows: [], options: null, groupsSequence: 0 };
+  const state = { options: null };
   const esc = value => String(value == null ? '' : value).replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
   const jsonHeaders = { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
 
@@ -14,113 +14,11 @@
     if (!response.ok || !data.success) throw new Error(data.error || 'The request could not be completed.');
     return data;
   }
-  function selectedGroupIds() {
-    return Array.from(document.querySelectorAll('.sg-row-check:checked')).map(box => Number(box.value));
-  }
-  function updateSelectedCount() {
-    const count = selectedGroupIds().length;
-    document.getElementById('sg-selected-count').textContent = count + ' selected';
-    document.getElementById('sg-check-all').checked = !!state.groupRows.length && count === state.groupRows.length;
-  }
-  function groupQuery(page) {
-    return new URLSearchParams({
-      cohort: document.getElementById('sg-cohort').value.trim(),
-      search: document.getElementById('sg-search').value.trim(),
-      school: document.getElementById('sg-school').value,
-      group: document.getElementById('sg-group').value,
-      page: page || 1,
-      per_page: 50
-    });
-  }
-  function syncSchools(select, schools, emptyLabel) {
-    const chosen = select.value;
-    select.innerHTML = '<option value="">' + esc(emptyLabel) + '</option>' + schools.map(value => '<option value="' + esc(value) + '">' + esc(value) + '</option>').join('');
-    if (schools.includes(chosen)) select.value = chosen;
-  }
-  window.loadStudentGroups = async function loadStudentGroups(page = 1) {
-    const sequence = ++state.groupsSequence;
-    const error = document.getElementById('sg-error');
-    error.textContent = '';
-    document.getElementById('sg-tbody').innerHTML = '<tr><td colspan="7">Loading students...</td></tr>';
-    try {
-      const data = await readJson(await fetch('/admin/student-groups?' + groupQuery(page), { cache: 'no-store', headers: { Accept: 'application/json' } }));
-      if (sequence !== state.groupsSequence) return;
-      state.groupRows = data.students;
-      syncSchools(document.getElementById('sg-school'), data.schools, 'All schools');
-      document.getElementById('sg-counts').innerHTML = ['Controlled', 'Uncontrolled', 'Unassigned'].map(label => '<div class="ad-card sr-stat"><span>' + esc(label) + '</span><strong>' + data.counts[label] + '</strong></div>').join('');
-      document.getElementById('sg-tbody').innerHTML = data.students.length ? data.students.map(student =>
-        '<tr><td><input class="sg-row-check" type="checkbox" value="' + student.id + '" aria-label="Select ' + esc(student.name) + '"></td>' +
-        '<td>' + esc(student.name) + '</td><td>' + esc(student.email) + '</td><td>' + esc(student.school || '—') + '</td>' +
-        '<td><span class="sr-badge sr-' + esc((student.group || 'unassigned').toLowerCase()) + '">' + esc(student.group || 'Unassigned') + '</span></td>' +
-        '<td>' + (student.effective_from ? esc(new Date(student.effective_from + 'Z').toLocaleString()) : '—') + '</td>' +
-        '<td><button type="button" class="ad-btn ad-btn-outline sr-small" onclick="studentGroupsHistory(' + student.id + ')">View</button></td></tr>'
-      ).join('') : '<tr><td colspan="7">No students match these filters.</td></tr>';
-      document.querySelectorAll('.sg-row-check').forEach(box => box.addEventListener('change', updateSelectedCount));
-      updateSelectedCount();
-      if (typeof renderPagination === 'function') renderPagination('sg-pagination', data, window.loadStudentGroups);
-    } catch (err) {
-      error.textContent = err.message;
-      document.getElementById('sg-tbody').innerHTML = '<tr><td colspan="7">Students could not be loaded.</td></tr>';
-    }
-  };
-  // Student Groups is Super Admin only; the limited Admin page has no #sg-check-all.
-  document.getElementById('sg-check-all')?.addEventListener('change', event => {
-    document.querySelectorAll('.sg-row-check').forEach(box => { box.checked = event.target.checked; });
-    updateSelectedCount();
-  });
-  window.studentGroupsAssign = async function studentGroupsAssign(group) {
-    const ids = selectedGroupIds();
-    const label = group || 'Unassigned';
-    if (!ids.length) { document.getElementById('sg-error').textContent = 'Select at least one student.'; return; }
-    if (!window.confirm('Change ' + ids.length + ' selected student(s) to ' + label + '? Assignment history will be preserved.')) return;
-    try {
-      const data = await readJson(await fetch('/admin/student-groups/assign', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ student_ids: ids, group: group, cohort: document.getElementById('sg-cohort').value }) }));
-      document.getElementById('sg-error').textContent = data.changed + ' assignment(s) changed; ' + data.unchanged + ' already matched.';
-      await window.loadStudentGroups(1);
-    } catch (err) { document.getElementById('sg-error').textContent = err.message; }
-  };
-  window.studentGroupsHistory = async function studentGroupsHistory(studentId) {
-    try {
-      const query = new URLSearchParams({ cohort: document.getElementById('sg-cohort').value });
-      const data = await readJson(await fetch('/admin/student-groups/' + studentId + '/history?' + query, { cache: 'no-store', headers: { Accept: 'application/json' } }));
-      document.getElementById('sg-history-title').textContent = 'Assignment history — ' + data.student.name;
-      document.getElementById('sg-history-tbody').innerHTML = data.history.length ? data.history.map(row => '<tr><td>' + esc(new Date(row.changed_at + 'Z').toLocaleString()) + '</td><td>' + esc(row.old_group || 'Unassigned') + '</td><td>' + esc(row.new_group || 'Unassigned') + '</td><td>' + esc(row.source) + '</td><td>' + esc(row.changed_by) + '</td></tr>').join('') : '<tr><td colspan="5">No assignment changes recorded.</td></tr>';
-      document.getElementById('sg-history-panel').hidden = false;
-    } catch (err) { document.getElementById('sg-error').textContent = err.message; }
-  };
-  window.studentGroupsToggleImport = function studentGroupsToggleImport(force) {
-    const panel = document.getElementById('sg-import-panel');
-    panel.hidden = force === false ? true : !panel.hidden;
-  };
-  window.studentGroupsPreviewImport = async function studentGroupsPreviewImport() {
-    const file = document.getElementById('sg-import-file').files[0];
-    if (!file) { document.getElementById('sg-import-summary').textContent = 'Choose a CSV or XLSX file.'; return; }
-    const body = new FormData(); body.append('file', file);
-    try {
-      const data = await readJson(await fetch('/admin/student-groups/import/preview', { method: 'POST', body: body, headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } }));
-      state.importRows = data.rows;
-      document.getElementById('sg-import-summary').textContent = data.ready + ' ready · ' + data.errors + ' need attention · ' + data.total + ' total';
-      document.getElementById('sg-import-apply').disabled = !data.ready;
-      document.getElementById('sg-import-tbody').innerHTML = data.rows.length ? data.rows.map(row => '<tr><td>' + row.row + '</td><td>' + esc(row.name || 'Unmatched') + '</td><td>' + esc(row.email) + '</td><td>' + esc(row.group || '—') + '</td><td class="' + (row.status === 'ready' ? 'sr-ok' : 'sr-error') + '">' + esc(row.status === 'ready' ? 'Ready' : row.errors.join('; ')) + '</td></tr>').join('') : '<tr><td colspan="5">The file contains no data rows.</td></tr>';
-    } catch (err) { document.getElementById('sg-import-summary').textContent = err.message; }
-  };
-  window.studentGroupsApplyImport = async function studentGroupsApplyImport() {
-    const ready = state.importRows.filter(row => row.status === 'ready');
-    if (!ready.length || !window.confirm('Apply ' + ready.length + ' reviewed group assignment(s)?')) return;
-    try {
-      const data = await readJson(await fetch('/admin/student-groups/import/apply', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ cohort: document.getElementById('sg-cohort').value, effective_date: document.getElementById('sg-effective-date').value, rows: ready }) }));
-      document.getElementById('sg-import-summary').textContent = data.changed + ' changed; ' + data.unchanged + ' already matched.';
-      document.getElementById('sg-import-apply').disabled = true;
-      await window.loadStudentGroups(1);
-    } catch (err) { document.getElementById('sg-import-summary').textContent = err.message; }
-  };
-
   function reportPayload() {
     return {
-      cohort: document.getElementById('sr-cohort').value.trim(), group: document.getElementById('sr-group').value,
+      cohort: document.getElementById('sr-cohort').value.trim(),
       start: document.getElementById('sr-start').value, end: document.getElementById('sr-end').value,
       test_type: 'all', assessment_id: document.getElementById('sr-assessment').value,
-      school: document.getElementById('sr-school').value,
       student_ids: Array.from(document.getElementById('sr-students').selectedOptions).map(option => Number(option.value))
     };
   }
@@ -148,12 +46,11 @@
       });
       const reportOptions = Array.from(grouped.values()).map(items => ({
         value: items.length > 1 ? 'title:' + items[0].title : String(items[0].id),
-        label: items[0].title + ' — ' + items[0].test_type + (items.length > 1 ? ' · ' + items.length + ' school tests' : ' · #' + items[0].id)
+        label: items[0].title + ' — ' + items[0].test_type + (items.length > 1 ? ' · ' + items.length + ' class tests' : ' · #' + items[0].id)
       }));
       assessment.innerHTML = '<option value="all">All tests created on selected date</option>' + reportOptions.map(item => '<option value="' + esc(item.value) + '">' + esc(item.label) + '</option>').join('');
       if (reportOptions.some(item => item.value === chosen)) assessment.value = chosen;
-      syncSchools(document.getElementById('sr-school'), data.schools, 'All schools');
-      document.getElementById('sr-students').innerHTML = data.students.map(item => '<option value="' + item.id + '">' + esc(item.name + ' · ' + item.group + (item.school ? ' · ' + item.school : '')) + '</option>').join('');
+      document.getElementById('sr-students').innerHTML = data.students.map(item => '<option value="' + item.id + '">' + esc(item.name + (item.class_standard ? ' · Class ' + item.class_standard : '')) + '</option>').join('');
       renderClassifications(data.assessments);
     } catch (err) { error.textContent = err.message; }
   };
@@ -168,11 +65,6 @@
       await window.loadStudentReports();
     } catch (err) { document.getElementById('sr-error').textContent = err.message; }
   };
-  // Segmented group buttons drive the hidden #sr-group select that reportPayload() reads.
-  document.querySelectorAll('input[name="sr-group-choice"]').forEach(radio => radio.addEventListener('change', event => {
-    document.getElementById('sr-group').value = event.target.value;
-  }));
-  const GROUP_LABEL = { controlled: 'Controlled · Without IqbalAI', uncontrolled: 'Uncontrolled · With IqbalAI', both: 'Both groups' };
   const fmtDate = value => {
     const date = new Date(value + 'T00:00:00');
     return isNaN(date) ? String(value) : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -194,12 +86,12 @@
   function renderFiles(files) {
     if (!files.length) {
       return '<div class="sr-empty-state sr-compact"><i class="fas fa-inbox"></i><strong>No submitted attempts match these filters</strong>' +
-        '<span>No workbook will be generated. Try another date, group or assessment.</span></div>';
+        '<span>No workbook will be generated. Try another date or assessment.</span></div>';
     }
     return '<h4 class="sr-h4">Excel files <span class="sr-count">' + files.length + '</span></h4>' +
       '<p class="ad-help sr-tight">One file per quiz title and day; all classes of the same quiz merge into one file.</p>' +
       '<ul class="sr-files">' + files.map(item => {
-        const name = item.filename || (item.group + '_' + item.test_type + '_' + item.test_date + '.xlsx');
+        const name = item.filename || (item.test_type + '_' + item.test_date + '.xlsx');
         const merged = item.assessment_ids && item.assessment_ids.length > 1 ? '<span class="sr-chip">' + item.assessment_ids.length + ' classes merged</span>' : '';
         return '<li><span class="sr-file-ic"><i class="fas fa-file-excel"></i></span><div class="sr-file-main"><strong>' + esc(name) + '</strong>' +
           '<span>' + (item.title ? esc(item.title) + ' · ' : '') + esc(item.test_type || '') + ' · ' + esc(fmtDate(item.test_date)) + '</span></div>' +
@@ -232,11 +124,8 @@
       const filters = data.filters;
       const score = data.average_score == null ? '—' : (data.average_score * 100).toFixed(1) + '%';
       const range = fmtDate(filters.start) + (filters.end !== filters.start ? ' – ' + fmtDate(filters.end) : '');
-      const groupKey = String(filters.group || '').toLowerCase();
       target.innerHTML =
-        '<div class="sr-summary-bar"><span class="sr-badge sr-' + esc(groupKey === 'both' ? 'unassigned' : groupKey) + '">' + esc(GROUP_LABEL[groupKey] || filters.group.replace('_', ' ')) + '</span>' +
-        '<span class="sr-chip"><i class="far fa-calendar"></i>' + esc(range) + '</span>' +
-        (filters.school ? '<span class="sr-chip"><i class="fas fa-school"></i>' + esc(filters.school) + '</span>' : '') + '</div>' +
+        '<div class="sr-summary-bar"><span class="sr-chip"><i class="far fa-calendar"></i>' + esc(range) + '</span></div>' +
         '<div class="sr-kpis">' +
           statTile('fa-user-graduate', 'Students', data.matching_students) +
           statTile('fa-clipboard-check', 'Submitted attempts', data.attempts) +

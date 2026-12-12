@@ -15,8 +15,6 @@ from app.models.lms_models import (
     AssessmentQuestion,
     AttemptAnswer,
     Question,
-    StudentStudyGroupAssignment,
-    StudentStudyGroupAudit,
     Topic,
 )
 from app.routes.student_reporting_routes import bp
@@ -25,12 +23,10 @@ from app.services.student_reporting_service import (
     QUIZ_HEADERS,
     RESULT_HEADERS,
     TOPIC_HEADERS,
-    assign_students,
     build_report,
     classify_assessment,
     export_report,
-    parse_initial_effective_date,
-    preview_group_import,
+    reporting_options,
     workbook_for_file,
 )
 
@@ -83,61 +79,6 @@ def seed_attempt(db, student_id=2, *, submitted=datetime(2026, 10, 29, 7, 30), c
     return assessment, attempt, question
 
 
-def test_bulk_assignment_preserves_effective_history_and_audit(db):
-    db.add_all([user(1, "admin@example.com", "admin"), user(2, "one@example.com"), user(3, "two@example.com")]); db.flush()
-    first = assign_students(db, [2, 3], "Controlled", "pilot-9", 1)
-    db.flush()
-    second = assign_students(db, [2], "Non-Controlled", "pilot-9", 1)
-    db.flush()
-
-    assert first["changed"] == 2
-    assert second["group"] == "Uncontrolled"
-    active = db.query(StudentStudyGroupAssignment).filter_by(student_id=2, cohort_key="pilot-9", effective_to=None).one()
-    assert active.group_name == "Uncontrolled"
-    old = db.query(StudentStudyGroupAssignment).filter_by(student_id=2, group_name="Controlled").one()
-    assert old.effective_to is not None
-    assert [(row.old_group_name, row.new_group_name) for row in db.query(StudentStudyGroupAudit).filter_by(student_id=2).order_by(StudentStudyGroupAudit.id)] == [
-        (None, "Controlled"), ("Controlled", "Uncontrolled")
-    ]
-
-
-def test_initial_assignment_accepts_effective_date_but_rejects_backdated_reassignment(db):
-    db.add_all([user(1, "admin@example.com", "admin"), user(2, "student@example.com")]); db.flush()
-    db.autoflush = False
-    effective = parse_initial_effective_date("2026-10-07")
-
-    first = assign_students(
-        db, [2], "Uncontrolled", "default", 1, source="import",
-        effective_from=effective, note="canonical roster",
-    )
-    repeated = assign_students(
-        db, [2], "Uncontrolled", "default", 1, source="import",
-        effective_from=effective, note="canonical roster",
-    )
-
-    assert first["changed"] == 1
-    assert repeated == {"changed": 0, "unchanged": 1, "group": "Uncontrolled", "cohort": "default", "effective_from": effective.isoformat()}
-    assert db.query(StudentStudyGroupAssignment).filter_by(student_id=2).one().effective_from == effective
-    with pytest.raises(ValueError, match="only allowed for students with no group history"):
-        assign_students(db, [2], "Controlled", "default", 1, source="import", effective_from=effective)
-
-
-def test_import_preview_rejects_duplicates_and_unmatched_without_creating_users(db):
-    db.add(user(2, "known@example.com")); db.flush()
-
-    class Upload(io.BytesIO):
-        filename = "groups.csv"
-
-    upload = Upload(b"Email,Group\nknown@example.com,Controlled\nknown@example.com,Uncontrolled\nmissing@example.com,Controlled\n")
-    preview = preview_group_import(db, upload)
-
-    assert preview["ready"] == 1
-    assert preview["errors"] == 2
-    assert "Duplicate student" in preview["rows"][1]["errors"][0]
-    assert "Email not found" in preview["rows"][2]["errors"]
-    assert db.query(User).count() == 1
-
-
 def test_classification_is_cohort_scoped_and_prevents_duplicate_baselines(db):
     db.add(user(1, "admin@example.com", "admin"))
     first = Assessment(title="Baseline A", assessment_type="quiz", creation_mode="manual", status="published")
@@ -146,7 +87,7 @@ def test_classification_is_cohort_scoped_and_prevents_duplicate_baselines(db):
 
     classify_assessment(db, first.id, "pilot", "Baseline", None, 1)
     db.flush()
-    with pytest.raises(ValueError, match="already has a Baseline"):
+    with pytest.raises(ValueError, match="already a Baseline"):
         classify_assessment(db, second.id, "pilot", "Baseline", None, 1)
     # Another cohort is isolated, and explicit unclassification frees the original cohort.
     classify_assessment(db, second.id, "another-pilot", "Baseline", None, 1)
@@ -165,21 +106,17 @@ def test_report_uses_latest_attempt_actual_answers_topics_and_usage(db):
     )
     db.add(newer); db.flush()
     db.add(AttemptAnswer(attempt_id=newer.id, question_id=question.id, selected_option_index=1, is_correct=True))
-    db.add(StudentStudyGroupAssignment(
-        student_id=2, cohort_key="pilot", group_name="Controlled",
-        effective_from=datetime(2026, 10, 1), assigned_by=1,
-    ))
     classify_assessment(db, assessment.id, "pilot", "Baseline", None, 1)
     db.add(TutorDailyUsage(user_id=2, usage_date=date(2026, 10, 29), active_ms=600000, credited_until=datetime(2026, 10, 29, 8, 10)))
     db.commit()
 
-    report = build_report(db, {"cohort": "pilot", "group": "controlled", "start": "2026-10-29", "end": "2026-10-29", "test_type": "baseline", "assessment_id": assessment.id})
+    report = build_report(db, {"cohort": "pilot", "start": "2026-10-29", "end": "2026-10-29", "test_type": "baseline", "assessment_id": assessment.id})
 
     assert report["attempts"] == 1
     result = report["files"][0]["results"][0]
-    assert result[7:12] == [1, 1, 0, 1.0, 15.0]
+    assert result[6:11] == [1, 1, 0, 1.0, 15.0]
     assert RESULT_HEADERS[-1] == "Quiz Time Taken (Minutes)"
-    assert QUIZ_HEADERS[20:28] == [
+    assert QUIZ_HEADERS[19:27] == [
         "Question No", "Domain", "Topic", "Question", "Student Selected", "Correct Answer", "Is Correct",
         "Question Time (Seconds)",
     ]
@@ -188,33 +125,33 @@ def test_report_uses_latest_attempt_actual_answers_topics_and_usage(db):
     assert report["files"][0]["answers"][0][6:9] == ["B", "B", "Yes"]
     long_row = report["files"][0]["rows"][0]
     assert long_row[0] == "Ayesha"
-    assert long_row[20:27] == ["Q1", "", "Algebra", long_row[23], "B", "B", "Yes"]
+    assert long_row[19:26] == ["Q1", "", "Algebra", long_row[22], "B", "B", "Yes"]
     assert "time_tracking" in report
     assert report["time_tracking"]["quiz_attempts"][0]["wall_clock_minutes"] == 15.0
     assert report["learning_usage"]
-    assert report["learning_usage"][0][:4] == [date(2026, 10, 29), 2, "Ayesha", "School A"]
+    assert report["learning_usage"][0][:4] == [date(2026, 10, 29), 2, "Ayesha", "Modernage"]
     assert report["attempt_rule"].startswith("Selected assessment:")
 
 
-def test_cross_group_isolation_keeps_only_selected_group(db):
-    db.add_all([user(1, "admin@example.com", "admin"), user(2, "controlled@example.com"), user(3, "other@example.com")]); db.flush()
-    assessment, _, _ = seed_attempt(db, student_id=2)
-    # Same assessment for the second student.
-    question_id = db.query(AssessmentQuestion.question_id).filter_by(assessment_id=assessment.id).scalar()
-    attempt = AssessmentAttempt(student_id=3, assessment_id=assessment.id, status="submitted", started_at=datetime(2026,10,29,7), submitted_at=datetime(2026,10,29,7,10))
-    db.add(attempt); db.flush(); db.add(AttemptAnswer(attempt_id=attempt.id, question_id=question_id, selected_option_index=1, is_correct=True))
+def test_report_includes_every_student_under_one_school(db):
     db.add_all([
-        StudentStudyGroupAssignment(student_id=2, cohort_key="pilot", group_name="Controlled", effective_from=datetime(2026,10,1)),
-        StudentStudyGroupAssignment(student_id=3, cohort_key="pilot", group_name="Uncontrolled", effective_from=datetime(2026,10,1)),
-    ])
+        user(1, "admin@example.com", "admin"),
+        user(2, "one@example.com", school="Old School Name"),
+        user(3, "two@example.com", school=None),
+    ]); db.flush()
+    assessment, _, question = seed_attempt(db, student_id=2)
+    attempt = AssessmentAttempt(student_id=3, assessment_id=assessment.id, status="submitted", started_at=datetime(2026,10,29,7), submitted_at=datetime(2026,10,29,7,10))
+    db.add(attempt); db.flush(); db.add(AttemptAnswer(attempt_id=attempt.id, question_id=question.id, selected_option_index=1, is_correct=True))
     classify_assessment(db, assessment.id, "pilot", "FollowUp", 1, 1); db.commit()
 
-    report = build_report(db, {"cohort":"pilot", "group":"controlled", "start":"2026-10-29", "end":"2026-10-29", "test_type":"all"})
+    report = build_report(db, {"cohort":"pilot", "start":"2026-10-29", "end":"2026-10-29", "test_type":"all"})
 
-    assert report["matching_students"] == 1
-    assert report["files"][0]["results"][0][1] == "controlled@example.com"
-    assert len(report["files"][0]["results"][0]) == 12
-    assert report["files"][0]["results"][0][11] == 30.0
+    assert report["matching_students"] == 2 and report["warnings"] == []
+    results = report["files"][0]["results"]
+    assert {row[1] for row in results} == {"one@example.com", "two@example.com"}
+    assert {row[2] for row in results} == {"Modernage"}
+    assert {len(row) for row in results} == {11}
+    assert {item["email"] for item in reporting_options(db, "pilot")["students"]} == {"one@example.com", "two@example.com"}
 
 
 def test_all_tests_date_excludes_old_assessment_retake_but_explicit_selection_allows_it(db):
@@ -233,26 +170,22 @@ def test_all_tests_date_excludes_old_assessment_retake_but_explicit_selection_al
         assessment_created=datetime(2026, 11, 2, 6, 48),
         title="Practice Quiz 2 - Mathematics IX",
     )
-    db.add_all([
-        StudentStudyGroupAssignment(student_id=2, cohort_key="default", group_name="Uncontrolled", effective_from=datetime(2026, 10, 1)),
-        StudentStudyGroupAssignment(student_id=3, cohort_key="default", group_name="Uncontrolled", effective_from=datetime(2026, 10, 1)),
-    ])
     classify_assessment(db, old_quiz.id, "default", "FollowUp", 1, 1)
     classify_assessment(db, current_quiz.id, "default", "FollowUp", 2, 1)
     db.commit()
 
     filters = {
-        "cohort": "default", "group": "uncontrolled", "start": "2026-11-02", "end": "2026-11-02",
+        "cohort": "default", "start": "2026-11-02", "end": "2026-11-02",
         "test_type": "all", "assessment_id": "all",
     }
     all_tests = build_report(db, filters)
     assert all_tests["attempts"] == 1
-    assert [row[6] for item in all_tests["files"] for row in item["results"]] == ["Practice Quiz 2 - Mathematics IX"]
+    assert [row[5] for item in all_tests["files"] for row in item["results"]] == ["Practice Quiz 2 - Mathematics IX"]
     assert all_tests["attempt_rule"].startswith("All tests: assessment creation")
 
     explicit_retake = build_report(db, {**filters, "assessment_id": old_quiz.id})
     assert explicit_retake["attempts"] == 1
-    assert explicit_retake["files"][0]["results"][0][6] == "Practice Quiz 1 - Mathematics IX"
+    assert explicit_retake["files"][0]["results"][0][5] == "Practice Quiz 1 - Mathematics IX"
 
     date_range = build_report(db, {**filters, "start": "2026-10-26"})
     assert date_range["attempts"] == 2
@@ -262,44 +195,36 @@ def test_same_named_school_assessments_can_be_selected_as_one_quiz(db):
     db.add_all([user(1, "admin@example.com", "admin"), user(2, "one@example.com"), user(3, "two@example.com")]); db.flush()
     first, _, _ = seed_attempt(db, student_id=2, title="Practice Quiz 2 - Mathematics IX")
     second, _, _ = seed_attempt(db, student_id=3, title="Practice Quiz 2 - Mathematics IX")
-    db.add_all([
-        StudentStudyGroupAssignment(student_id=2, cohort_key="pilot", group_name="Uncontrolled", effective_from=datetime(2026,10,1)),
-        StudentStudyGroupAssignment(student_id=3, cohort_key="pilot", group_name="Uncontrolled", effective_from=datetime(2026,10,1)),
-    ])
     classify_assessment(db, first.id, "pilot", "FollowUp", 2, 1)
     classify_assessment(db, second.id, "pilot", "FollowUp", 2, 1)
     db.commit()
 
     report = build_report(db, {
-        "cohort":"pilot", "group":"uncontrolled", "start":"2026-10-29", "end":"2026-10-29",
+        "cohort":"pilot", "start":"2026-10-29", "end":"2026-10-29",
         "test_type":"all", "assessment_id":"title:Practice Quiz 2 - Mathematics IX",
     })
 
     assert report["attempts"] == 2
     assert report["matching_students"] == 2
-    # Same title + day + group + FollowUp → one Excel (not one file per teacher copy).
+    # Same title + day + FollowUp → one Excel (not one file per teacher copy).
     assert len(report["files"]) == 1
-    assert report["files"][0]["filename"] == "Uncontrolled_FollowUp_2026-10-29.xlsx"
+    assert report["files"][0]["filename"] == "FollowUp_2026-10-29.xlsx"
     assert sorted(report["files"][0]["assessment_ids"]) == sorted([first.id, second.id])
     assert {row[1] for row in report["files"][0]["results"]} == {"one@example.com", "two@example.com"}
 
 
-def test_preview_diagnostics_explain_unclassified_and_historically_unassigned_attempts(db):
+def test_preview_diagnostics_explain_unclassified_attempts(db):
     db.add_all([user(1, "admin@example.com", "admin"), user(2, "student@example.com")]); db.flush()
     assessment, _, _ = seed_attempt(db)
     db.commit()
 
-    unclassified = build_report(db, {"cohort":"default", "group":"uncontrolled", "start":"2026-10-29", "end":"2026-10-29", "test_type":"all"})
-    assert unclassified["diagnostics"] == {
-        "submitted_candidates": 1, "unclassified": 1,
-        "without_effective_group": 0, "different_group": 0,
-    }
+    filters = {"cohort":"default", "start":"2026-10-29", "end":"2026-10-29", "test_type":"all"}
+    unclassified = build_report(db, filters)
+    assert unclassified["diagnostics"] == {"submitted_candidates": 1, "unclassified": 1}
     assert any("not configured" in warning for warning in unclassified["warnings"])
 
     classify_assessment(db, assessment.id, "default", "FollowUp", 1, 1); db.commit()
-    unassigned = build_report(db, {"cohort":"default", "group":"uncontrolled", "start":"2026-10-29", "end":"2026-10-29", "test_type":"all"})
-    assert unassigned["diagnostics"]["without_effective_group"] == 1
-    assert any("no group assignment effective" in warning for warning in unassigned["warnings"])
+    assert build_report(db, filters)["attempts"] == 1
 
 
 def test_report_ui_uses_simple_primary_filters_and_cache_busts_loader():
@@ -307,59 +232,58 @@ def test_report_ui_uses_simple_primary_filters_and_cache_busts_loader():
     dashboard = Path("templates/admin/dashboard.html").read_text(encoding="utf-8")
 
     primary = template.split("<details", 1)[0]
-    assert "Student group" in primary and "Test date" in primary and "Assessment" in primary and "School" in primary
+    assert "Test date" in primary and "Assessment" in primary
+    assert "ontrolled" not in template and "sr-school" not in template
     assert "Cohort" not in primary and "Test type" not in primary and "FollowUp order" not in template
     assert 'id="sr-cohort" value="default"' in template
-    assert "student-reporting.js') }}?v=20261212subadmin1" in dashboard
+    assert "student-reporting.js') }}?v=20261212sr3" in dashboard
 
 
 def test_workbook_matches_admin_download_format_and_export_zips_per_quiz(db):
     file_data = {
-        "group": "Controlled",
         "test_type": "Baseline",
         "test_date": date(2026, 10, 29),
         "sheet_name": "Diagnostic 29-Oct",
-        "filename": "Controlled_Baseline_2026-10-29.xlsx",
+        "filename": "Baseline_2026-10-29.xlsx",
         "assessment_id": 1,
         "rows": [[
-            "=unsafe", "student@example.com", "School", "Controlled", "Baseline", date(2026, 10, 29),
+            "=unsafe", "student@example.com", "School", "Baseline", date(2026, 10, 29),
             "Test", 1, 1, 0, 1.0, 5.0, None, None, None, None, None, None, 2, None,
             "Q1", "Algebra", "Algebraic Formulas/Identities", "2+2?", "B", "B", "Yes", 12,
         ]],
-        "results": [["=unsafe", "student@example.com", "School", "Controlled", "Baseline", date(2026, 10, 29), "Test", 1, 1, 0, 1.0, 5.0]],
+        "results": [["=unsafe", "student@example.com", "School", "Baseline", date(2026, 10, 29), "Test", 1, 1, 0, 1.0, 5.0]],
         "topics": [["Student", "student@example.com", "Algebra", "Algebraic Formulas/Identities", 1, 1, 1.0]],
         "answers": [["Student", "student@example.com", "Q1", "Algebra", "Algebraic Formulas/Identities", "2+2?", "B", "B", "Yes", 12]],
     }
     stream = workbook_for_file(file_data)
     workbook = load_workbook(stream, data_only=False)
-    # Exact admin download format: one sheet, 27 columns, navy + teal headers.
+    # Exact admin download format: one sheet, 26 columns, navy + teal headers.
     assert workbook.sheetnames == ["Diagnostic 29-Oct"]
     sheet = workbook["Diagnostic 29-Oct"]
-    assert [cell.value for cell in sheet[1]] == list(QUIZ_HEADERS[:27])
+    assert [cell.value for cell in sheet[1]] == list(QUIZ_HEADERS[:26])
     assert sheet["A1"].fill.fgColor.rgb == "001F2865" and sheet["A1"].font.color.rgb == "00FFFFFF"
-    assert sheet["O1"].fill.fgColor.rgb == "000D8075" and sheet["T1"].fill.fgColor.rgb == "000D8075"
-    assert sheet["U1"].fill.fgColor.rgb == "001F2865"
-    assert sheet.freeze_panes == "B2" and sheet.auto_filter.ref == "A1:AA2"
+    assert sheet["N1"].fill.fgColor.rgb == "000D8075" and sheet["S1"].fill.fgColor.rgb == "000D8075"
+    assert sheet["T1"].fill.fgColor.rgb == "001F2865"
+    assert sheet.freeze_panes == "B2" and sheet.auto_filter.ref == "A1:Z2"
     assert sheet.row_dimensions[1].height == 58
-    assert sheet.column_dimensions["X"].width == 70
-    assert sheet["K2"].number_format == "0%"
+    assert sheet.column_dimensions["W"].width == 70
+    assert sheet["J2"].number_format == "0%"
     assert sheet["A2"].data_type == "s"  # formula injection is neutralized
-    assert sheet["S2"].value == "2"  # student ID kept as text
-    assert sheet["U2"].value == "Q1" and sheet["Y2"].value == "B"
-    assert sheet["AA2"].value == "Yes" and sheet["AA2"].fill.fgColor.rgb == "00DCF3E6"
-    assert sheet.max_column == 27
+    assert sheet["R2"].value == "2"  # student ID kept as text
+    assert sheet["T2"].value == "Q1" and sheet["X2"].value == "B"
+    assert sheet["Z2"].value == "Yes" and sheet["Z2"].fill.fgColor.rgb == "00DCF3E6"
+    assert sheet.max_column == 26
     second = {
         **file_data,
-        "group": "Uncontrolled",
         "sheet_name": "Diagnostic 29-Oct",
-        "filename": "Uncontrolled_Baseline_2026-10-29.xlsx",
+        "filename": "Baseline_2026-10-29_2.xlsx",
         "rows": [[
-            "Second", "second@example.com", "School B", "Uncontrolled", "Baseline", date(2026, 10, 29),
+            "Second", "second@example.com", "School B", "Baseline", date(2026, 10, 29),
             "Test B", 1, 0, 1, 0.0, 4.0, None, None, "0:05:00", "0:03:00", 0.0, 0, 3,
             "2026-10-29: chat 0:05:00, practice 0:03:00, total 0 [quiz day, not counted]",
             "Q1", "Numbers", "Laws of Exponents", "3+3?", "A", "B", "No", 8,
         ]],
-        "results": [["Second", "second@example.com", "School B", "Uncontrolled", "Baseline", date(2026, 10, 29), "Test B", 1, 0, 1, 0.0, 4.0]],
+        "results": [["Second", "second@example.com", "School B", "Baseline", date(2026, 10, 29), "Test B", 1, 0, 1, 0.0, 4.0]],
         "topics": [["Second", "second@example.com", "Numbers", "Laws of Exponents", 0, 1, 0.0]],
         "answers": [["Second", "second@example.com", "Q1", "Numbers", "Laws of Exponents", "3+3?", "A", "B", "No", 8]],
     }
@@ -369,24 +293,24 @@ def test_workbook_matches_admin_download_format_and_export_zips_per_quiz(db):
         "learning_usage": [],
     }
     bundled, name, mime = export_report(report)
-    assert name == "IqbalAI_Performance_Both_Groups_2026-10-29.zip"
+    assert name == "IqbalAI_Performance_2026-10-29.zip"
     assert mime == "application/zip"
     import zipfile
     with zipfile.ZipFile(bundled) as archive:
         assert sorted(archive.namelist()) == [
-            "Controlled_Baseline_2026-10-29.xlsx",
-            "Uncontrolled_Baseline_2026-10-29.xlsx",
+            "Baseline_2026-10-29.xlsx",
+            "Baseline_2026-10-29_2.xlsx",
         ]
-        controlled = load_workbook(io.BytesIO(archive.read("Controlled_Baseline_2026-10-29.xlsx")))
-        assert controlled.active["B2"].value == "student@example.com"
-        uncontrolled = load_workbook(io.BytesIO(archive.read("Uncontrolled_Baseline_2026-10-29.xlsx")))
-        assert uncontrolled.active["AA2"].value == "No"
-        assert uncontrolled.active["AA2"].fill.fgColor.rgb == "00FDE2E4"
+        first_book = load_workbook(io.BytesIO(archive.read("Baseline_2026-10-29.xlsx")))
+        assert first_book.active["B2"].value == "student@example.com"
+        second_book = load_workbook(io.BytesIO(archive.read("Baseline_2026-10-29_2.xlsx")))
+        assert second_book.active["Z2"].value == "No"
+        assert second_book.active["Z2"].fill.fgColor.rgb == "00FDE2E4"
 
 
 def test_report_api_requires_login(monkeypatch):
     monkeypatch.setattr("app.utils.auth.sync_session_user", lambda: None)
     app = Flask(__name__); app.secret_key = "test"; app.register_blueprint(bp)
-    response = app.test_client().get("/admin/student-groups", headers={"Accept":"application/json"})
+    response = app.test_client().get("/admin/student-reporting/options", headers={"Accept":"application/json"})
     assert response.status_code == 401
     assert response.get_json()["error"] == "Login required"

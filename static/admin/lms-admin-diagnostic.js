@@ -76,8 +76,12 @@
       appendPanel.classList.toggle('is-active', state.uploadTab === 'append');
       appendPanel.style.display = state.uploadTab === 'append' ? 'block' : 'none';
     }
-    if (tabPublish) tabPublish.classList.toggle('is-active', state.uploadTab === 'publish');
-    if (tabAppend) tabAppend.classList.toggle('is-active', state.uploadTab === 'append');
+    [[tabPublish, 'publish'], [tabAppend, 'append']].forEach(function (pair) {
+      if (!pair[0]) return;
+      var on = state.uploadTab === pair[1];
+      pair[0].classList.toggle('is-active', on);
+      pair[0].setAttribute('aria-selected', on ? 'true' : 'false');
+    });
   };
 
   function setAppendInputsEnabled(enabled) {
@@ -233,19 +237,23 @@
       : 'PDFs will append only to the selected grade.';
   };
 
+  function fileSize(bytes) {
+    var n = Number(bytes) || 0;
+    return n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
   window.updateAdminDiagQaFileLabel = function () {
     var input = document.getElementById('adminDiagQaFile');
     var label = document.getElementById('adminDiagQaFileLabel');
     if (!label) return;
     if (input && input.files && input.files[0]) {
       var f = input.files[0];
-      var mb = (f.size / (1024 * 1024)).toFixed(2);
       label.innerHTML =
-        '<span class="text-slate-700 font-medium">' +
+        '<i class="fas fa-check-circle" aria-hidden="true"></i><span class="truncate" title="' + esc(f.name) + '">' +
         esc(f.name) +
-        '</span> <span class="text-slate-400">(' +
-        mb +
-        ' MB)</span>';
+        '</span><small>' +
+        fileSize(f.size) +
+        '</small>';
     } else {
       label.textContent = '';
     }
@@ -266,25 +274,22 @@
     }
     listEl.innerHTML = files
       .map(function (f, idx) {
-        var sizeMb = (f.size / (1024 * 1024)).toFixed(2);
         return (
           '<li>' +
-          '<span class="text-[#5f3c76] font-bold">' +
-          (idx + 1) +
-          '.</span>' +
+          '<i class="fas fa-file-pdf" aria-hidden="true"></i>' +
           '<span class="flex-1 truncate" title="' +
           esc(f.name) +
           '">' +
           esc(f.name) +
           '</span>' +
-          '<span class="text-gray-400 text-xs whitespace-nowrap">' +
-          sizeMb +
-          ' MB</span>' +
-          '<button type="button" class="text-red-500 hover:underline text-xs whitespace-nowrap" onclick="removeAdminDiagTargetFile(\'' +
+          '<small>' +
+          fileSize(f.size) +
+          '</small>' +
+          '<button type="button" class="d-pdf-x is-danger" title="Remove file" aria-label="Remove file" onclick="removeAdminDiagTargetFile(\'' +
           inputId +
           '\',' +
           idx +
-          ')">Remove</button>' +
+          ')"><i class="fas fa-times"></i></button>' +
           '</li>'
         );
       })
@@ -650,7 +655,7 @@
     var s = (state.aigpStatus || {})[threadId];
     if (!s) return '<div class="d-bank-status is-warn"><span>AI Guided Practice: not processed yet (starts when a student opens the tab)</span></div>';
     if (s.status === 'ready') {
-      return '<div class="d-bank-status"><span>AI Guided Practice: ' + Number(s.main_topics || 0) + ' main topic(s) ready' +
+      return '<div class="d-bank-status is-ok"><span>AI Guided Practice: ' + Number(s.main_topics || 0) + ' main topic(s) ready' +
         (s.structure === 'whole_sections' ? ' · no subtopics printed, practised per whole section' : '') + '</span></div>';
     }
     if (s.status === 'failed') {
@@ -723,44 +728,47 @@
           var isPublished = status === 'published';
           var targetCount = (d.target_pdfs || []).length;
           var rowClass = 'd-row' + (status === 'archived' || status === 'draft' ? ' is-muted' : '');
-          var gradeChip =
-            d.grade_level != null && d.grade_level !== ''
-              ? '<span class="d-chip grade">' + esc(gradeLabel(d.grade_level)) + '</span>'
-              : '<span class="d-chip unset">Not set</span>';
+          var hasGrade = d.grade_level != null && d.grade_level !== '';
+          var gradeTile =
+            '<div class="d-grade-tile' + (hasGrade ? '' : ' is-unset') + '"><small>Grade</small><b>' +
+            (hasGrade ? esc(String(d.grade_level)) : '–') +
+            '</b></div>';
 
           var pdfItems = (d.target_pdfs || [])
             .map(function (t) {
               return (
-                '<div class="d-pdf-item">' +
+                '<div class="d-pdf-card"><div class="d-pdf-item">' +
                 '<i class="fas fa-file-pdf"></i>' +
                 '<span class="truncate" title="' +
                 esc(t.original_filename || 'target.pdf') +
                 '">' +
                 esc(t.original_filename || 'target.pdf') +
                 '</span>' +
-                '<button type="button" class="d-pdf-x" title="Replace PDF (no gap for students)" onclick="adminReplaceTargetPdf(' +
+                '<button type="button" class="d-pdf-x" title="Replace PDF (no gap for students)" aria-label="Replace PDF" onclick="adminReplaceTargetPdf(' +
                 d.id +
                 ',' +
                 t.id +
                 ')"><i class="fas fa-sync-alt"></i></button>' +
-                '<button type="button" class="d-pdf-x" title="Remove PDF" onclick="adminRemoveTargetPdf(' +
+                '<button type="button" class="d-pdf-x is-danger" title="Remove PDF" aria-label="Remove PDF" onclick="adminRemoveTargetPdf(' +
                 d.id +
                 ',' +
                 t.id +
                 ')"><i class="fas fa-times"></i></button>' +
                 '</div>' +
                 bankStatusHtml(d.id, t.original_filename) +
-                aigpStatusHtml(t.rag_thread_id)
+                aigpStatusHtml(t.rag_thread_id) +
+                '</div>'
               );
             })
             .join('');
 
           var pdfBlock =
-            '<div class="d-pdfs"><div class="d-pdfs-label">Target PDFs (' +
-            targetCount +
-            ')</div>' +
-            (pdfItems ||
-              '<div class="d-pdf-empty">No study PDFs yet — Learning Chat needs these.</div>') +
+            '<div class="d-pdfs">' +
+            (pdfItems
+              ? '<div class="d-pdfs-label">Study PDFs</div><div class="d-pdf-grid">' + pdfItems + '</div>'
+              : '<div class="d-pdf-empty' + (status === 'archived' ? ' is-muted' : '') + '">' +
+                (status === 'archived' ? 'No study PDFs.' : 'No study PDFs yet — Learning Chat needs these.') +
+                '</div>') +
             '</div>';
 
           var actions = '<div class="d-actions">';
@@ -780,7 +788,7 @@
               d.id +
               ')"><i class="fas fa-eye"></i> View / Edit</button>';
             actions +=
-              '<button type="button" class="d-action primary" onclick="focusAdminDiagAddTargets(' +
+              '<button type="button" class="d-action' + (targetCount ? '' : ' primary') + '" onclick="focusAdminDiagAddTargets(' +
               d.id +
               ')"><i class="fas fa-plus"></i> Add study PDFs</button>';
           }
@@ -797,16 +805,16 @@
             rowClass +
             '">' +
             '<div class="d-row-top">' +
+            '<div class="d-row-main">' +
+            gradeTile +
             '<div class="min-w-0 flex-1">' +
-            '<div class="d-chips">' +
-            gradeChip +
-            statusChip(d.status) +
-            (isPublished && !targetCount ? '<span class="d-chip warn">Needs targets</span>' : '') +
-            '</div>' +
-            '<div class="d-row-title truncate" title="' +
+            '<div class="d-row-head"><div class="d-row-title truncate" title="' +
             esc(d.title) +
             '">' +
             esc(d.title || 'Untitled') +
+            '</div>' +
+            statusChip(d.status) +
+            (isPublished && !targetCount ? '<span class="d-chip warn">Needs study PDFs</span>' : '') +
             '</div>' +
             '<div class="d-row-meta">' +
             '<span>' +
@@ -818,7 +826,7 @@
             ' PDF' +
             (targetCount === 1 ? '' : 's') +
             '</span>' +
-            '</div></div>' +
+            '</div></div></div>' +
             actions +
             '</div>' +
             pdfBlock +

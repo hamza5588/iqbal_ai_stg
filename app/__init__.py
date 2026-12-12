@@ -353,6 +353,11 @@ def create_app():
         app.jinja_env.globals[name] = func
 
     @app.context_processor
+    def inject_school_name():
+        from app.utils.schools import SCHOOL_NAME
+        return {"school_name": SCHOOL_NAME}
+
+    @app.context_processor
     def inject_platform_theme():
         try:
             from app.services.theme_service import theme_to_css_block

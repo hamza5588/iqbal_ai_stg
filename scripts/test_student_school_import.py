@@ -66,7 +66,7 @@ def test_missing_backup_blocks_apply(engine):
         module.import_schools(engine, [row()], apply=True)
 
 
-def test_admin_list_and_detail_expose_school_and_search_it():
+def test_admin_list_and_detail_show_the_one_school():
     """Exercise real route bodies and ORM queries without starting AI providers."""
     from flask import Flask, jsonify, request
     from sqlalchemy import or_
@@ -90,13 +90,13 @@ def test_admin_list_and_detail_expose_school_and_search_it():
         for node in nodes:
             node.decorator_list = []
         namespace = {"get_db": lambda: db, "DBUser": models.User, "request": request,
-                     "jsonify": jsonify, "or_": or_, "logger": logging.getLogger(__name__)}
+                     "jsonify": jsonify, "or_": or_, "SCHOOL_NAME": "Modernage", "logger": logging.getLogger(__name__)}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "admin_routes.py", "exec"), namespace)
         app = Flask(__name__)
-        with app.test_request_context("/admin/users?search=Junior%201"):
+        with app.test_request_context("/admin/users?search=student1"):
             data = namespace["list_users"]().get_json()
             assert data["total"] == 1
-            assert data["users"][0]["school_name"] == "DIL Junior 1"
+            assert data["users"][0]["school_name"] == "Modernage"
         with app.test_request_context("/admin/users/2"):
-            assert namespace["get_user"](2).get_json()["user"]["school_name"] == ""
+            assert namespace["get_user"](2).get_json()["user"]["school_name"] == "Modernage"
     db_engine.dispose()

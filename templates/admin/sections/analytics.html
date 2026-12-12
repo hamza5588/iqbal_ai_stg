@@ -3,10 +3,10 @@
    shown inside the Admin Console. It runs in the browser on the files you upload. The frame loads on first open
    (adLoadAnalytics in admin-dashboard.js) so the console does not fetch it for every visit. #}
 <div id="analytics-section" class="section hidden">
-    {{ page_head('Analytics', 'Upload result files to compare controlled and uncontrolled groups.', icon='fa-chart-pie') }}
+    {{ page_head('Analytics', 'Upload result files to see scores, progress and usage.', icon='fa-chart-pie') }}
     <div class="ad-card ad-card-flush">
         <iframe id="adAnalyticsFrame" title="Analytics dashboard"
-                data-src="{{ url_for('static', filename='dashboard/iqbalai-teacher-analytics.html') }}?v=me1209"
+                data-src="{{ url_for('static', filename='dashboard/iqbalai-teacher-analytics.html') }}?v=me1212"
                 style="display:block;width:100%;height:calc(100vh - 190px);min-height:640px;border:0;"></iframe>
     </div>
 </div>

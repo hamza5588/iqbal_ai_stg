@@ -17,6 +17,7 @@ spec.loader.exec_module(models)
 tree = ast.parse((ROOT/'app/services/tutor_usage_service.py').read_text(encoding='utf-8'))
 tree.body = [n for n in tree.body if not (isinstance(n, ast.ImportFrom) and (n.module or '').startswith('app.'))]
 service = {name: getattr(models, name) for name in ['User', 'TutorUsageSession', 'TutorDailyUsage', 'SystemSettings']}
+service['SCHOOL_NAME'] = 'Modernage'
 exec(compile(tree, 'tutor_usage_service.py', 'exec'), service)
 # The LMS tables live on the app's Base, not these isolated models; stub per test.
 service['load_activity_seconds'] = lambda db, query, start, end: {}
@@ -130,26 +131,16 @@ def test_report_has_zero_users_coverage_filters_and_no_chat_fields(db):
     assert [r['coverage'] for r in report['rows']] == ['Not tracked','Not tracked','Partial day','Partial day']
     assert set(report['rows'][0]) == {'date','student_id','student_name','school_name','active_seconds','coverage',
                                       'learning_chat_seconds','ai_guided_practice_seconds','total_seconds'}
-    filtered = service['daily_report'](db, {'school':'School A'}, NOW)
+    filtered = service['daily_report'](db, {'search':'Student 1'}, NOW)
     assert len(filtered['rows']) == 1 and filtered['total_active_seconds'] == 15
     assert service['daily_report'](db, {'search':'%'}, NOW)['total'] == 0
 
 
-def test_report_filters_multiple_schools(db):
-    from werkzeug.datastructures import MultiDict
-    db.add(models.User(id=4, username='user4', full_name='Student 4', useremail='user4@example.test', role='student',
-                       password='unused', class_standard='9', medium='English', groq_api_key='',
-                       school_name='School C', created_at=NOW-timedelta(days=90)))
-    db.commit()
-    names = lambda report: sorted(r['school_name'] for r in report['rows'])
-    both = service['daily_report'](db, MultiDict([('school', 'School A'), ('school', ' School B '), ('school', '')]), NOW)
-    assert names(both) == ['School A', 'School B'] and both['selected_schools'] == ['School A', 'School B']
-    assert names(service['daily_report'](db, {'school': ['School A', 'School C']}, NOW)) == ['School A', 'School C']
-    assert names(service['daily_report'](db, MultiDict([('school', '')]), NOW)) == ['School A', 'School B', 'School C']
-    info = load_workbook(service['build_workbook'](both))['Report Info']
-    assert ['School A, School B'] == [r[1] for r in info.iter_rows(values_only=True) if r[0] == 'Schools']
-    with pytest.raises(ValueError):
-        service['daily_report'](db, {'school': [f'S{i}' for i in range(101)]}, NOW)
+def test_report_shows_one_school_for_everyone(db):
+    report = service['daily_report'](db, {'school': 'School A'}, NOW)
+    assert {r['school_name'] for r in report['rows']} == {'Modernage'} and report['student_count'] == 2
+    info = load_workbook(service['build_workbook'](report))['Report Info']
+    assert ['Modernage'] == [r[1] for r in info.iter_rows(values_only=True) if r[0] == 'School']
 
 
 @pytest.mark.parametrize('params', [dict(start='bad'), dict(start='2026-10-23'), dict(start='2026-09-01',end='2026-10-22'), dict(start='2026-10-22',end='2026-10-21')])
@@ -163,7 +154,7 @@ def test_real_excel_numeric_time_and_formula_safe_names(db):
     token = str(uuid4())
     heartbeat(db, token, 1, 0, 0)
     heartbeat(db, token, 2, 15000, 15)
-    report = service['daily_report'](db, {'school':'School A'}, NOW)
+    report = service['daily_report'](db, {'search':'HYPERLINK'}, NOW)
     workbook = load_workbook(service['build_workbook'](report))
     sheet = workbook['Daily Usage']
     assert sheet['C2'].data_type == 's' and sheet['C2'].value.startswith('=')

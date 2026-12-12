@@ -9,27 +9,6 @@
             --d-cyan-deep: #3f2852;
             --d-bg: #f6f4f8;
         }
-        #diagnostic-section .d-page-head {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: flex-end;
-            justify-content: space-between;
-            gap: 1rem;
-            margin-bottom: 1.25rem;
-        }
-        #diagnostic-section .d-page-head h2 {
-            font-size: 1.75rem;
-            font-weight: 800;
-            color: var(--d-ink);
-            letter-spacing: -0.03em;
-            line-height: 1.2;
-        }
-        #diagnostic-section .d-page-head p {
-            color: var(--d-muted);
-            font-size: 0.92rem;
-            margin-top: 0.25rem;
-            max-width: 36rem;
-        }
         #diagnostic-section .d-stats {
             display: flex;
             gap: 0.5rem;
@@ -631,7 +610,7 @@
         }
     </style>
 
-    {% call page_head('Diagnostic Assessment', 'One diagnostic per grade. Publish a test, then add study PDFs for Learning Chat.', img='diagnostic.png') %}
+    {% call page_head('Diagnostic Assessment', 'One diagnostic per grade. Publish a test, then add study PDFs for Learning Chat.', icon='fa-stethoscope') %}
         <div class="d-stats" id="adminDiagStatRow">
         <div class="d-stat live"><b id="adminDiagStatPublished">0</b><span>Live</span></div>
         <div class="d-stat"><b id="adminDiagStatGrades">0</b><span>Grades</span></div>
@@ -640,22 +619,23 @@
     {% endcall %}
 
     <div id="adminDiagActiveNote" class="d-note" style="display:none;">
-        Live diagnostics are active. You can publish another grade. To replace a grade, remove its diagnostic first.
+        <i class="fas fa-info-circle" aria-hidden="true"></i>Each grade can have one live diagnostic. To replace a grade's test, remove the current one from the Library first.
     </div>
 
     <div class="d-hub">
         <div class="d-tabs" role="tablist">
-            <button type="button" class="d-tab is-active" id="adminDiagTabPublish" data-tab="publish" onclick="setAdminDiagUploadTab('publish')">
-                Publish new
+            <button type="button" class="d-tab is-active" id="adminDiagTabPublish" role="tab" aria-selected="true" aria-controls="adminDiagUploadSection" data-tab="publish" onclick="setAdminDiagUploadTab('publish')">
+                <i class="fas fa-file-upload" aria-hidden="true"></i>Publish new
             </button>
-            <button type="button" class="d-tab" id="adminDiagTabAppend" data-tab="append" onclick="setAdminDiagUploadTab('append')">
-                Add study PDFs
+            <button type="button" class="d-tab" id="adminDiagTabAppend" role="tab" aria-selected="false" aria-controls="adminDiagAddTargetsSection" data-tab="append" onclick="setAdminDiagUploadTab('append')">
+                <i class="fas fa-folder-plus" aria-hidden="true"></i>Add study PDFs
             </button>
         </div>
 
         <!-- Publish tab -->
         <div id="adminDiagUploadSection" class="d-tab-panel is-active" data-panel="publish">
             <form id="adminDiagnosticPdfForm" class="d-stack" onsubmit="submitAdminDiagnostic(event)" data-wait-message="Uploading diagnostic..." data-wait-sticky>
+                <section class="d-block">
                 <div class="ad-step"><span class="ad-step-num">1</span><div><b>Name and grade</b><span>Students of this grade get this diagnostic.</span></div></div>
                 <div class="d-fields">
                     <div>
@@ -674,31 +654,30 @@
                     </div>
                 </div>
 
-                <div class="ad-step"><span class="ad-step-num">2</span><div><b>Question paper</b></div></div>
-                <div>
-                    <label class="d-label" for="adminDiagQaFile">Diagnostic Q&amp;A PDF</label>
-                    <p class="d-help">Questions + answer key — builds the student test.</p>
+                </section>
+
+                <div class="d-upload-grid">
+                <section class="d-block">
+                    <div class="ad-step"><span class="ad-step-num">2</span><div><b>Question paper</b><span>One PDF with the questions and the answer key.</span></div></div>
                     <label class="d-drop" id="adminDiagQaDrop">
-                        <i class="fas fa-file-alt"></i>
+                        <i class="fas fa-file-alt" aria-hidden="true"></i>
                         <span>
                             <strong>Choose Q&amp;A PDF</strong>
-                            <span>Click or drop · PDF only</span>
+                            <span>Click or drop · one PDF</span>
                         </span>
                         <input id="adminDiagQaFile" type="file" accept=".pdf,application/pdf" required
                             onchange="updateAdminDiagQaFileLabel()">
                     </label>
-                    <p id="adminDiagQaFileLabel" class="text-xs text-slate-500 mt-1.5"></p>
-                </div>
+                    <p id="adminDiagQaFileLabel" class="d-file-picked" aria-live="polite"></p>
+                </section>
 
-                <div class="ad-step"><span class="ad-step-num">3</span><div><b>Study material</b><span>At least one PDF is required — Learning Chat teaches from it.</span></div></div>
-                <div>
-                    <label class="d-label" for="adminDiagTargetFiles">Target content PDF(s)</label>
-                    <p class="d-help">Study material for Learning Chat after the diagnostic.</p>
+                <section class="d-block">
+                    <div class="ad-step"><span class="ad-step-num">3</span><div><b>Study material</b><span>Learning Chat teaches from these. At least one is required.</span></div></div>
                     <label class="d-drop" id="adminDiagTargetDrop" data-file-input="adminDiagTargetFiles">
-                        <i class="fas fa-book"></i>
+                        <i class="fas fa-book" aria-hidden="true"></i>
                         <span>
-                            <strong>Choose target PDF(s)</strong>
-                            <span>Ctrl/Cmd for multiple</span>
+                            <strong>Choose target PDFs</strong>
+                            <span>Click or drop · one or more PDFs</span>
                         </span>
                         {# No `required` here: lms-admin-diagnostic.js keeps the chosen PDFs in its own list and
                            empties this input after each pick (so more can be added), which made the browser
@@ -707,11 +686,11 @@
                         <input id="adminDiagTargetFiles" type="file" accept=".pdf,application/pdf" multiple
                             onchange="updateAdminDiagTargetFileList()">
                     </label>
-                    <p id="adminDiagTargetFileCount" class="text-xs font-semibold text-[#5f3c76] mt-1.5" style="display:none;"></p>
+                    <p id="adminDiagTargetFileCount" class="d-file-count" style="display:none;"></p>
                     <ul id="adminDiagTargetFileList" class="d-file-list"></ul>
+                </section>
                 </div>
 
-                <div class="ad-step"><span class="ad-step-num">4</span><div><b>Generate draft</b><span>Uploads both files and generates questions for your review. Students do not see it until you Approve.</span></div></div>
                 <div id="adminDiagProgressWrap" style="display:none;">
                     <div class="ad-progress-head">
                         <span id="adminDiagProgressText">Uploading...</span>
@@ -721,46 +700,53 @@
                         <div id="adminDiagProgressBar" class="ad-progress-fill" style="width:0%"></div>
                     </div>
                 </div>
-                <p id="adminDiagStatus" class="text-sm text-slate-600"></p>
-                <button type="submit" id="adminDiagUploadBtn" class="d-btn d-btn-block">
-                    <i class="fas fa-upload"></i>
-                    Upload &amp; Generate Draft
-                </button>
+                <p id="adminDiagStatus" class="d-status" role="status"></p>
+                <div class="d-form-foot">
+                    <p><i class="fas fa-user-shield" aria-hidden="true"></i>This creates a draft for you to review. Students see nothing until you approve it.</p>
+                    <button type="submit" id="adminDiagUploadBtn" class="d-btn">
+                        <i class="fas fa-upload"></i>
+                        Upload &amp; Generate Draft
+                    </button>
+                </div>
             </form>
         </div>
 
         <!-- Append tab -->
         <div id="adminDiagAddTargetsSection" class="d-tab-panel" data-panel="append" style="display:none;">
             <form id="adminDiagAddTargetsForm" class="d-stack" onsubmit="submitAdminAddTargetPdfs(event)" data-wait-message="Uploading PDFs..." data-wait-sticky>
-                <div>
-                    <label class="d-label" for="adminDiagAddTargetGrade">Grade to update <span class="text-red-500">*</span></label>
-                    <p class="d-help" id="adminDiagTargetGradeHint">Required — PDFs append only to the grade you select.</p>
+                <div class="d-upload-grid">
+                <section class="d-block">
+                    <div class="ad-step"><span class="ad-step-num">1</span><div><b><label for="adminDiagAddTargetGrade">Grade to update</label></b><span id="adminDiagTargetGradeHint">Required — PDFs append only to the grade you select.</span></div></div>
                     <select id="adminDiagAddTargetGrade" required class="d-select"
                         onchange="onAdminDiagTargetGradeChange()">
                         <option value="">Select grade…</option>
                     </select>
                     <div id="adminDiagTargetGradePills" class="d-grade-pills" aria-label="Quick grade picker"></div>
-                </div>
+                </section>
 
-                <div id="adminDiagAppendDropWrap">
-                    <label class="d-label" for="adminDiagAddTargetFiles">Target content PDFs</label>
+                <section class="d-block" id="adminDiagAppendDropWrap">
+                    <div class="ad-step"><span class="ad-step-num">2</span><div><b>Study PDFs</b><span>Added to the PDFs this grade already has.</span></div></div>
                     <label class="d-drop is-disabled" id="adminDiagAddTargetDrop" data-file-input="adminDiagAddTargetFiles">
-                        <i class="fas fa-file-pdf"></i>
+                        <i class="fas fa-file-pdf" aria-hidden="true"></i>
                         <span>
-                            <strong>Choose target PDF(s)</strong>
+                            <strong>Choose target PDFs</strong>
                             <span id="adminDiagAppendDropHint">Select a grade first</span>
                         </span>
                         <input id="adminDiagAddTargetFiles" type="file" accept=".pdf,application/pdf" multiple
                             onchange="updateAdminDiagAddTargetFileList()" disabled>
                     </label>
                     <ul id="adminDiagAddTargetFileList" class="d-file-list"></ul>
+                </section>
                 </div>
 
-                <p id="adminDiagAddTargetStatus" class="text-sm text-slate-600"></p>
-                <button type="submit" id="adminDiagAddTargetBtn" class="d-btn d-btn-block" disabled>
-                    <i class="fas fa-plus"></i>
-                    Upload Target PDFs
-                </button>
+                <p id="adminDiagAddTargetStatus" class="d-status" role="status"></p>
+                <div class="d-form-foot">
+                    <p><i class="fas fa-user-shield" aria-hidden="true"></i>If a PDF contains practice questions, approve them in the Library so students can use them.</p>
+                    <button type="submit" id="adminDiagAddTargetBtn" class="d-btn" disabled>
+                        <i class="fas fa-plus"></i>
+                        Upload Target PDFs
+                    </button>
+                </div>
             </form>
         </div>
     </div>
@@ -779,8 +765,7 @@
         <div class="d-lib-head">
             <div>
                 <h3>Library</h3>
-                <p>Active diagnostics by default. Append study PDFs from a row, or browse archives.</p>
-                <p><small>Target PDF practice questions are approved in <strong>Review &amp; Edit</strong> (Target PDF questions tab), same place as diagnostic MCQs. Full-page tool: <a href="/admin/target-bank">/admin/target-bank</a></small></p>
+                <p>Review tests, manage study PDFs and approve practice questions. <a class="d-lib-link" href="/admin/target-bank">Open question bank<i class="fas fa-arrow-right" aria-hidden="true"></i></a></p>
             </div>
             <div class="d-filters" id="adminDiagFilterTabs" role="tablist">
                 <button type="button" class="d-filter is-active" data-filter="published" onclick="setAdminDiagListFilter('published')">
