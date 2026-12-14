@@ -194,6 +194,19 @@ def _option_payload(opt: Any) -> dict:
     }
 
 
+def _reviewed_option_fields(
+    src: Optional[DisplayReviewedOption], text: Optional[str], latex: Optional[str]
+) -> tuple[str, Optional[str]]:
+    """Cleaned reviewer wording, or the paper's own when the reviewer left nothing but a letter."""
+    from app.services.lms.mcq_utils import is_label_only
+
+    if src:
+        body, recovered = finalize_option_text(src.text, src.latex)
+        if body.strip() and not is_label_only(body):
+            return body, recovered
+    return finalize_option_text(text, latex)
+
+
 def review_mcqs_for_display(mcqs: List[Any]) -> List[Any]:
     """LLM review pass before save. On failure, returns inputs unchanged (finalize still runs later)."""
     if not mcqs:
@@ -258,12 +271,8 @@ def review_mcqs_for_display(mcqs: List[Any]) -> List[Any]:
             for opt in mcq.options:
                 lab = str(opt.label).strip().upper()[:1]
                 src = label_map.get(lab)
-                if src:
-                    ot, ol = finalize_option_text(src.text, src.latex)
-                    new_opts.append(opt.model_copy(update={"text": ot, "latex": ol}))
-                else:
-                    ot, ol = finalize_option_text(opt.text, opt.latex)
-                    new_opts.append(opt.model_copy(update={"text": ot, "latex": ol}))
+                ot, ol = _reviewed_option_fields(src, opt.text, opt.latex)
+                new_opts.append(opt.model_copy(update={"text": ot, "latex": ol}))
             out.append(
                 mcq.model_copy(
                     update={
@@ -281,12 +290,8 @@ def review_mcqs_for_display(mcqs: List[Any]) -> List[Any]:
             for opt in mcq.get("options") or []:
                 lab = str(opt.get("label") or "").strip().upper()[:1]
                 src = label_map.get(lab)
-                if src:
-                    ot, ol = finalize_option_text(src.text, src.latex)
-                    cleaned_opts.append({**opt, "text": ot, "latex": ol})
-                else:
-                    ot, ol = finalize_option_text(opt.get("text"), opt.get("latex"))
-                    cleaned_opts.append({**opt, "text": ot, "latex": ol})
+                ot, ol = _reviewed_option_fields(src, opt.get("text"), opt.get("latex"))
+                cleaned_opts.append({**opt, "text": ot, "latex": ol})
             out.append(
                 {
                     **mcq,

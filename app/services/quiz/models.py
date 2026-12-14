@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.services.lms.mcq_utils import (
     is_broken_math_blob,
-    is_label_only,
+    is_missing_option_text,
+    mark_letter_answers_as_math,
     pick_display_fields,
     strip_option_label_prefix,
 )
@@ -154,17 +155,19 @@ class MCQQuestion(BaseModel):
         labels = {opt.label for opt in self.options}
         if labels != {"A", "B", "C", "D"}:
             raise ValueError("Options must have labels A, B, C, and D")
-        cleaned: List[MCQOption] = []
+        fields = []
         for opt in self.options:
             text, latex = pick_display_fields(opt.text, opt.latex)
-            if is_label_only(text):
-                raise ValueError(
-                    f"Option {opt.label} text cannot be only a letter — use the full choice text"
-                )
             if not text.strip():
                 raise ValueError(f"Option {opt.label} text cannot be empty")
-            cleaned.append(MCQOption(label=opt.label, text=text, latex=latex))
-        self.options = cleaned
+            fields.append({"label": opt.label, "text": text, "latex": latex})
+        all_texts = [f["text"] for f in fields]
+        for f in fields:
+            if is_missing_option_text(f["text"], f["label"], all_texts):
+                raise ValueError(
+                    f"Option {f['label']} text cannot be only a letter — use the full choice text"
+                )
+        self.options = [MCQOption(**f) for f in mark_letter_answers_as_math(fields)]
         texts = [opt.text.strip().lower() for opt in self.options]
         if len(set(texts)) != 4:
             # Generated MCQs must stay unique. PDF harvest keeps paper order so

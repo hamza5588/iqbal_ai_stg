@@ -64,6 +64,29 @@ def is_label_only(text: str) -> bool:
     return bool(_LABEL_ONLY_RE.fullmatch((text or "").strip()))
 
 
+def is_missing_option_text(text: str, label: str, all_texts: List[str]) -> bool:
+    """True when a lone letter is a leftover label, not a real answer such as the variable ``a``.
+
+    Leftover label: it carries label punctuation ("B."), it is the option's own capital label
+    ("D" in option D), or every option is only a letter.
+    """
+    s = (text or "").strip()
+    if not is_label_only(s):
+        return False
+    return len(s) > 1 or s == label or all(is_label_only(t) for t in all_texts)
+
+
+def mark_letter_answers_as_math(options: List[dict]) -> List[dict]:
+    """Store a real one-letter answer ("a" in option D) as ``$a$`` so it is never read as a label."""
+    texts = [opt.get("text") or "" for opt in options]
+    out = []
+    for opt, text in zip(options, texts):
+        if is_label_only(text) and not is_missing_option_text(text, opt.get("label") or "", texts):
+            opt = {**opt, "text": f"${text.strip()}$", "latex": None}
+        out.append(opt)
+    return out
+
+
 def strip_option_label_prefix(text: str) -> str:
     """Turn 'B (a repeating decimal)' into '(a repeating decimal)'."""
     raw = (text or "").strip()
@@ -148,7 +171,7 @@ def normalize_options(raw_options: List[Any]) -> List[dict]:
             normalized.append(sanitize_option(opt, label))
         else:
             normalized.append(sanitize_option({"text": str(opt), "label": default_label}, default_label))
-    return normalized
+    return mark_letter_answers_as_math(normalized)
 
 
 def validate_mcq(
@@ -166,17 +189,22 @@ def validate_mcq(
         raise LMSValidationError("MCQ must have exactly 4 options")
     if not (0 <= correct_option_index <= 3):
         raise LMSValidationError("correct_option_index must be between 0 and 3")
-    texts = []
-    for opt in options:
+    labels = []
+    raw_texts = []
+    for i, opt in enumerate(options):
+        label = LABELS[i]
         if isinstance(opt, dict):
             text = (opt.get("text") or opt.get("option") or opt.get("latex") or "").strip()
+            label = str(opt.get("label") or label).strip().upper()[:1]
         else:
             text = str(opt).strip()
         if not text:
             raise LMSValidationError("Option text cannot be empty")
-        if is_label_only(text):
-            raise LMSValidationError("Option text cannot be only A/B/C/D — use the full choice")
-        texts.append(text.lower())
+        labels.append(label)
+        raw_texts.append(text)
+    if any(is_missing_option_text(t, lab, raw_texts) for t, lab in zip(raw_texts, labels)):
+        raise LMSValidationError("Option text cannot be only A/B/C/D — use the full choice")
+    texts = [t.lower() for t in raw_texts]
     if len(set(texts)) != 4 and not allow_duplicate_texts:
         raise LMSValidationError("All 4 options must be unique")
 

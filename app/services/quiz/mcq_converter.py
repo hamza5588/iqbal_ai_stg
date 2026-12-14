@@ -9,6 +9,7 @@ from typing import List, Optional
 from pydantic import ValidationError
 
 from app.services.lms.mcq_utils import (
+    mark_letter_answers_as_math,
     parse_answer_label,
     pick_display_fields,
     resolve_correct_option_index,
@@ -207,6 +208,8 @@ def mcq_to_question_fields(mcq: MCQQuestion) -> dict:
         if ot and not ol:
             ot = wrap_for_mathjax(ot, inline=True)
         opts.append({"label": o.label, "text": ot, "latex": ol})
+    # Before the shuffle, while labels still match the paper.
+    opts = mark_letter_answers_as_math(opts)
     correct_idx = resolve_correct_option_index(opts, mcq.correct_option_label)
     if correct_idx is None:
         raise ValueError("Could not resolve correct option label to an index")

@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Callable, List, Optional
 
-from app.models.lms_models import AssessmentQuestion, QuizPdfSource
+from app.models.lms_models import AssessmentQuestion, Question, QuizPdfSource
 from app.services.lms import assessment_service, question_bank_service
 from app.services.lms.exceptions import LMSValidationError
 from app.services.quiz.assessment_doc_validation import (
@@ -243,6 +243,23 @@ def _set_pdf_source_status(
     db.commit()
 
 
+def _discard_saved_questions(question_ids: List[int]) -> None:
+    """Drop the questions a failed save left behind; each one was committed on its own."""
+    if not question_ids:
+        return
+    db = get_db()
+    try:
+        db.rollback()
+        db.query(AssessmentQuestion).filter(
+            AssessmentQuestion.question_id.in_(question_ids)
+        ).delete(synchronize_session=False)
+        db.query(Question).filter(Question.id.in_(question_ids)).delete(synchronize_session=False)
+        db.commit()
+    except Exception:  # noqa: BLE001 - the save error is the one to report
+        db.rollback()
+        logger.exception("Could not remove %s partly saved questions", len(question_ids))
+
+
 def _report_progress(
     callback: ProgressCallback,
     step: str,
@@ -444,36 +461,40 @@ def run_pdf_quiz_pipeline(
 
         created_ids = []
         confidences = []
-        for idx, mcq in enumerate(batch_questions):
-            fields = mcq_to_question_fields(mcq)
-            raw_ans = pair_answer_texts[idx] if idx < len(pair_answer_texts) else None
-            q_source = "pdf_qa_converted"
-            # Prefer printed numbers from hybrid vision when present.
-            if canonical_used:
-                q_source_number = (
-                    canonical_source_numbers[idx]
-                    if idx < len(canonical_source_numbers)
-                    else None
+        try:
+            for idx, mcq in enumerate(batch_questions):
+                fields = mcq_to_question_fields(mcq)
+                raw_ans = pair_answer_texts[idx] if idx < len(pair_answer_texts) else None
+                q_source = "pdf_qa_converted"
+                # Prefer printed numbers from hybrid vision when present.
+                if canonical_used:
+                    q_source_number = (
+                        canonical_source_numbers[idx]
+                        if idx < len(canonical_source_numbers)
+                        else None
+                    )
+                else:
+                    q_source_number = idx + 1
+                q = question_bank_service.create_question(
+                    created_by=user_id,
+                    topic_id=category_topic_ids[idx],
+                    source_type=q_source,
+                    source_pdf_thread_id=rag_thread_id,
+                    source_question_number=q_source_number,
+                    correct_answer_raw=raw_ans,
+                    **fields,
                 )
-            else:
-                q_source_number = idx + 1
-            q = question_bank_service.create_question(
-                created_by=user_id,
-                topic_id=category_topic_ids[idx],
-                source_type=q_source,
-                source_pdf_thread_id=rag_thread_id,
-                source_question_number=q_source_number,
-                correct_answer_raw=raw_ans,
-                **fields,
-            )
-            created_ids.append(q.id)
-            confidences.append(fields.get("extraction_confidence") or 0.85)
-            category = category_labels[idx]
-            question_concepts[str(q.id)] = category
-            if categories_are_pdf_domains:
-                question_pdf_topics[str(q.id)] = category
+                created_ids.append(q.id)
+                confidences.append(fields.get("extraction_confidence") or 0.85)
+                category = category_labels[idx]
+                question_concepts[str(q.id)] = category
+                if categories_are_pdf_domains:
+                    question_pdf_topics[str(q.id)] = category
 
-        assessment_service.add_questions(assessment_id, created_ids)
+            assessment_service.add_questions(assessment_id, created_ids)
+        except Exception:
+            _discard_saved_questions(created_ids)
+            raise
 
         if not created_ids:
             raise AssessmentDocValidationError(
