@@ -1132,7 +1132,47 @@ def _wrap_math_islands(text: str, inline: bool) -> str:
     return re.sub(r"[ \t]{2,}", " ", wrapped).strip()
 
 
+_MATH_SPAN_RE = re.compile(
+    r"\$\$(?P<dd>[\s\S]*?)\$\$|\\\[(?P<br>[\s\S]*?)\\\]|\\\((?P<pr>[\s\S]*?)\\\)|\$(?P<d>[^$\n]+)\$"
+)
+_BLANK_RUN_RE = re.compile(r"(_{3,})")
+_DELIMS = {"dd": ("$$", "$$"), "br": ("\\[", "\\]"), "pr": ("\\(", "\\)"), "d": ("$", "$")}
+
+
+def pull_blanks_out_of_math(text: Optional[str]) -> str:
+    """Move a fill-in blank ("= _________") out of its math span (mirrors lms-core.js).
+
+    Inside math TeX reads "_" as a subscript, so MathJax shows
+    "Missing open brace for subscript" instead of the question.
+    """
+    s = text or ""
+    if "___" not in s:
+        return s
+
+    def fix(m: re.Match[str]) -> str:
+        kind = m.lastgroup or "d"
+        body = m.group(kind)
+        if "___" not in body:
+            return m.group(0)
+        open_, close = _DELIMS[kind]
+        out = []
+        for part in _BLANK_RUN_RE.split(body):
+            if _BLANK_RUN_RE.fullmatch(part) or not part.strip():
+                out.append(part)
+                continue
+            lead = part[: len(part) - len(part.lstrip())]
+            tail = part[len(part.rstrip()):]
+            out.append(f"{lead}{open_}{part.strip()}{close}{tail}")
+        return "".join(out)
+
+    return _MATH_SPAN_RE.sub(fix, s)
+
+
 def wrap_for_mathjax(text: Optional[str], inline: bool = True) -> str:
+    return pull_blanks_out_of_math(_wrap_for_mathjax(text, inline))
+
+
+def _wrap_for_mathjax(text: Optional[str], inline: bool = True) -> str:
     """Return a string MathJax/KaTeX will typeset.
 
     Prose stays prose; a bare LaTeX body (``\\frac{a}{b}``, ``x^{2}+1``) or

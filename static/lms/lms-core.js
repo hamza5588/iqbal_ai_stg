@@ -1317,7 +1317,31 @@
     return clean;
   }
 
+  // A fill-in blank ("= _________") inside a math span: TeX reads "_" as a subscript and
+  // MathJax shows "Missing open brace for subscript". Close the span before the blank.
+  var _MATH_SPAN_RE = /\$\$([\s\S]*?)\$\$|\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)|\$([^$\n]+)\$/g;
+  function lmsPullBlanksOutOfMath(s) {
+    s = String(s || '');
+    if (!/_{3,}/.test(s)) return s;
+    return s.replace(_MATH_SPAN_RE, function (m, dd, br, pr, d) {
+      var body = dd != null ? dd : br != null ? br : pr != null ? pr : d;
+      if (!/_{3,}/.test(body)) return m;
+      var open = dd != null ? '$$' : br != null ? '\\[' : pr != null ? '\\(' : '$';
+      var close = dd != null ? '$$' : br != null ? '\\]' : pr != null ? '\\)' : '$';
+      return body.split(/(_{3,})/).map(function (part) {
+        if (/^_{3,}$/.test(part) || !part.trim()) return part;
+        var lead = part.match(/^\s*/)[0], tail = part.match(/\s*$/)[0];
+        return lead + open + part.trim() + close + tail;
+      }).join('');
+    });
+  }
+  global.lmsPullBlanksOutOfMath = lmsPullBlanksOutOfMath;
+
   function prepareMathText(text, inline) {
+    return lmsPullBlanksOutOfMath(prepareMathTextCore(text, inline));
+  }
+
+  function prepareMathTextCore(text, inline) {
     if (text == null) return '';
     // Repair BEFORE trim(): see lmsRecoverLatex for why the order matters.
     var s = lmsRecoverEatenBackslashCommands(String(text)).trim();
