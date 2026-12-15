@@ -47,7 +47,7 @@
     var rows = (d.mastery || []).map(function (m) {
       return Object.assign({}, m, { isWeak: !!weakIds[m.topic_id] });
     });
-    // Diagnostic-only fallback (no live mastery yet): weak topics still get a row.
+    // No live mastery yet: weak topics still get a row.
     if (!rows.length) rows = (d.weak_topics || []).map(function (t) { return Object.assign({}, t, { isWeak: true }); });
     rows.sort(function (a, b) {
       if (a.isWeak !== b.isWeak) return a.isWeak ? -1 : 1;
@@ -87,7 +87,7 @@
         '</div>' +
         '<div><div class="sd-block-title">Topic-wise performance</div><table class="sd-mini"><thead><tr><th>Topic</th><th>Questions</th><th>%</th></tr></thead><tbody>' +
         '<tr><td>' + escapeHtml(name) + '</td><td>' + (n || '—') + '</td><td>' + (pct != null ? pct + '%' : '—') + '</td></tr></tbody></table>' +
-        '<p class="sd-note">Your live mastery score for this topic across the diagnostic, Learning Chat and quizzes.</p></div>' +
+        '<p class="sd-note">Your live mastery score for this topic across Learning Chat and quizzes.</p></div>' +
         '<div><div class="sd-block-title" style="color:var(--sd-green);">Status</div>' +
         '<div class="sd-improve-grid"><div class="sd-improve-box strong"><b>' + (pct != null ? pct + '%' : '—') + '</b><small>' +
         escapeHtml(STATUS_LABEL[t.mastery_status] || 'Cleared') + '</small><div class="sd-frac">Not a weak area any more</div></div></div>' +
@@ -106,14 +106,10 @@
     if (!box) return;
     var d = window.sdDashboard;
     if (!d) { box.innerHTML = '<div class="sd-spinner"></div>'; return; }
-    var diagDone = !!(d.onboarding && d.onboarding.diagnostic_completed);
     var rows = topicRows();
     if (!rows.length) {
-      box.innerHTML = diagDone
-        ? '<div class="sd-empty"><b>No topics assessed yet</b>Your learning path appears here once your results are scored.</div>'
-        : '<div class="sd-locked"><div class="sd-lock-ic"><i class="fas fa-lock"></i></div><h3>Take your diagnostic first</h3>' +
-          '<p class="sd-desc">Your personalized learning path is built from your diagnostic results.</p>' +
-          '<button type="button" class="sd-btn sd-btn-primary" style="margin-top:12px;" onclick="openLmsDiagnostic()">Take Diagnostic</button></div>';
+      box.innerHTML = '<div class="sd-empty"><b>No topics assessed yet</b>Take a quiz from My Classes. Your learning path is built from your quiz results.<br>' +
+        '<button type="button" class="sd-btn sd-btn-primary" style="margin-top:12px;" onclick="sdShowView(\'classes\')">Go to My Classes</button></div>';
       return;
     }
     var q = ((document.getElementById('sdPathSearch') || {}).value || '').trim().toLowerCase();
@@ -203,4 +199,60 @@
       window.loadLmsStudentDashboard();
     }
   };
+
+  /* Learning path step actions */
+  window.lmsLaunchPathStep = function (itemType, itemId, pathItemId) {
+    if (itemType === 'lesson' && itemId) {
+      if (typeof viewLesson === 'function') {
+        viewLesson(itemId);
+      } else {
+        window.location.href = '/student_dashboard#lesson-' + itemId;
+      }
+      return;
+    }
+    if (itemType === 'quiz' && itemId) {
+      if (typeof startLmsQuiz === 'function') {
+        startLmsQuiz(itemId, null);
+        lmsOpenModal('lmsStudentModal');
+      } else {
+        lmsShowToast('Open My Quizzes to take this quiz', 'error');
+      }
+      return;
+    }
+    if (itemType === 'practice') {
+      if (itemId === 0 && typeof openDeficiencyChat === 'function') {
+        openDeficiencyChat();
+        return;
+      }
+      // Guided practice is hidden; send per-topic practice steps to that topic's Learning Chat.
+      if (typeof openDeficiencyChat === 'function') {
+        openDeficiencyChat(false, 'practice', Number(itemId) || 0);
+      }
+      return;
+    }
+    if (itemType === 'enrichment') {
+      if (typeof openDeficiencyChat === 'function') {
+        openDeficiencyChat(false, 'enrichment');
+      }
+      return;
+    }
+    if (itemType === 'reassessment') {
+      if (typeof startLmsQuiz === 'function' && itemId && itemId > 5) {
+        startLmsQuiz(itemId, null);
+        if (typeof lmsOpenModal === 'function') lmsOpenModal('lmsStudentModal');
+      } else {
+        lmsShowToast('Complete the practice quiz for this topic first');
+      }
+      return;
+    }
+    if (pathItemId && typeof markLmsPathItemComplete === 'function') {
+      markLmsPathItemComplete(pathItemId);
+    }
+  };
+
+  document.addEventListener('pagehide', function () {
+    if (diagState.attemptId && diagState.questions.length) {
+      persistDiagAnswers().catch(function () {});
+    }
+  });
 })();

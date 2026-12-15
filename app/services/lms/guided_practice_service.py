@@ -132,7 +132,7 @@ def _student_grade(student_id: int) -> str:
     try:
         from app.services.lms import class_service
 
-        grade = class_service.get_student_diagnostic_grade(student_id) or class_service.get_student_grade(student_id)
+        grade = class_service.get_student_study_grade(student_id) or class_service.get_student_grade(student_id)
     except Exception:  # noqa: BLE001
         grade = None
     return taxonomy_service.normalize_grade(grade)

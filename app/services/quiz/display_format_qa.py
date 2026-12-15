@@ -194,13 +194,30 @@ def _option_payload(opt: Any) -> dict:
     }
 
 
+# Math read from the page. The reviewer is told to write plain text and used to drop it
+# (an option "π" came back blank, "√36" as "36"), so these fields keep the paper's own wording.
+_PRINTED_MATH_RE = re.compile(r"\$[^$]+\$|\\\(.+?\\\)|[√∛∜π∪∩]")
+
+
+def _has_printed_math(text: Optional[str]) -> bool:
+    return bool(_PRINTED_MATH_RE.search(text or ""))
+
+
+def _reviewed_stem_fields(
+    reviewed: DisplayReviewedQuestion, text: Optional[str], latex: Optional[str]
+) -> tuple[str, Optional[str]]:
+    if _has_printed_math(text):
+        return finalize_display_text(text, latex)
+    return finalize_display_text(reviewed.question_text, reviewed.question_latex)
+
+
 def _reviewed_option_fields(
     src: Optional[DisplayReviewedOption], text: Optional[str], latex: Optional[str]
 ) -> tuple[str, Optional[str]]:
     """Cleaned reviewer wording, or the paper's own when the reviewer left nothing but a letter."""
     from app.services.lms.mcq_utils import is_label_only
 
-    if src:
+    if src and not _has_printed_math(text):
         body, recovered = finalize_option_text(src.text, src.latex)
         if body.strip() and not is_label_only(body):
             return body, recovered
@@ -262,8 +279,8 @@ def review_mcqs_for_display(mcqs: List[Any]) -> List[Any]:
         if not reviewed:
             out.append(mcq)
             continue
-        q_text, q_latex = finalize_display_text(reviewed.question_text, reviewed.question_latex)
         if hasattr(mcq, "model_copy"):
+            q_text, q_latex = _reviewed_stem_fields(reviewed, mcq.question_text, mcq.question_latex)
             label_map = {
                 str(o.label).strip().upper()[:1]: o for o in (reviewed.options or [])
             }
@@ -283,6 +300,7 @@ def review_mcqs_for_display(mcqs: List[Any]) -> List[Any]:
                 )
             )
         elif isinstance(mcq, dict):
+            q_text, q_latex = _reviewed_stem_fields(reviewed, mcq.get("question_text"), mcq.get("question_latex"))
             cleaned_opts = []
             label_map = {
                 str(o.label).strip().upper()[:1]: o for o in (reviewed.options or [])

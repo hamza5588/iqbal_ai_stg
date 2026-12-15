@@ -48,7 +48,7 @@ class Permissions(str, Enum):
     # LMS permissions
     MANAGE_CLASS = "manage_class"
     CREATE_QUIZ = "create_quiz"
-    CREATE_DIAGNOSTIC = "create_diagnostic"
+    MANAGE_STUDY_PDFS = "manage_study_pdfs"
     ASSIGN_QUIZ = "assign_quiz"
     VIEW_CLASS_PERFORMANCE = "view_class_performance"
     MANAGE_QUESTION_BANK = "manage_question_bank"
@@ -118,19 +118,19 @@ ROLE_PERMISSIONS: dict[Role, Set[Permissions]] = {
         Permissions.VIEW_ALL_CONVERSATIONS,
         Permissions.MANAGE_CLASS,
         Permissions.CREATE_QUIZ,
-        Permissions.CREATE_DIAGNOSTIC,
+        Permissions.MANAGE_STUDY_PDFS,
         Permissions.ASSIGN_QUIZ,
         Permissions.VIEW_CLASS_PERFORMANCE,
         Permissions.MANAGE_QUESTION_BANK,
         Permissions.TAKE_ASSESSMENT,
     },
 
-    # Limited "Admin": only the diagnostic tools (plus its own profile). Its
+    # Limited "Admin": only the study PDFs (plus its own profile). Its
     # report sections are guarded by admin_section_required, not permissions.
     Role.SUB_ADMIN: {
         Permissions.VIEW_MY_PROFILE,
         Permissions.EDIT_MY_PROFILE,
-        Permissions.CREATE_DIAGNOSTIC,
+        Permissions.MANAGE_STUDY_PDFS,
     },
 }
 

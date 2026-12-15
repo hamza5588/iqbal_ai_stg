@@ -87,8 +87,8 @@ def create_assessment(
     grade_level: Optional[str] = None,
     security_mode: Optional[str] = None,
 ) -> Assessment:
-    if assessment_type not in ("diagnostic", "quiz"):
-        raise LMSValidationError("assessment_type must be diagnostic or quiz")
+    if assessment_type != "quiz":
+        raise LMSValidationError("assessment_type must be quiz")
     title = title.strip() if isinstance(title, str) else ""
     if not title:
         raise LMSValidationError("Title is required")
@@ -182,23 +182,6 @@ def normalize_grade_level(grade_level: Optional[str]) -> str:
     return normalize_grade(grade_level) or ""
 
 
-def get_active_diagnostic_for_grade(grade_level: Optional[str]) -> Optional[Assessment]:
-    grade = normalize_grade_level(grade_level)
-    if not grade:
-        return None
-    db = get_db()
-    return (
-        db.query(Assessment)
-        .filter(
-            Assessment.assessment_type == "diagnostic",
-            Assessment.grade_level == grade,
-            Assessment.status != "archived",
-        )
-        .order_by(Assessment.updated_at.desc(), Assessment.id.desc())
-        .first()
-    )
-
-
 def get_assessment(assessment_id: int) -> Assessment:
     db = get_db()
     a = db.query(Assessment).filter(Assessment.id == assessment_id).first()
@@ -278,7 +261,7 @@ def add_target_pdf(
     target_original_filename: Optional[str] = None,
     sort_order: Optional[int] = None,
 ) -> DiagnosticTargetPdf:
-    """Add a target content PDF to a diagnostic (supports multiple files)."""
+    """Add a PDF to a study set (supports multiple files)."""
     db = get_db()
     get_assessment(assessment_id)
     if sort_order is None:
@@ -367,20 +350,6 @@ def link_target_pdf(
     db.commit()
     db.refresh(source)
     return source
-
-
-def has_target_pdf(assessment_id: int) -> bool:
-    db = get_db()
-    count = (
-        db.query(DiagnosticTargetPdf)
-        .filter(DiagnosticTargetPdf.assessment_id == assessment_id)
-        .count()
-    )
-    if count > 0:
-        return True
-    assessment = get_assessment(assessment_id)
-    src = assessment.pdf_source
-    return bool(src and src.target_rag_thread_id)
 
 
 def save_pdf_extraction(
@@ -484,8 +453,8 @@ def can_publish(assessment_id: int) -> tuple[bool, Optional[str]]:
     assessment = get_assessment(assessment_id)
     if not assessment.questions:
         return False, "Assessment has no questions"
-    if assessment.assessment_type == "diagnostic" and not has_target_pdf(assessment_id):
-        return False, "Upload the target content PDF before publishing (used for Learning Chat)"
+    if assessment.assessment_type != "quiz":
+        return False, "Only quizzes can be published"
     if assessment.creation_mode == "pdf_qa_auto" and assessment.overall_confidence is not None:
         if assessment.overall_confidence < CONFIDENCE_PUBLISH_MIN:
             return False, "Confidence too low — manual review required before publish"
@@ -502,131 +471,14 @@ def publish_assessment(assessment_id: int) -> Assessment:
     db = get_db()
     assessment = get_assessment(assessment_id)
 
-    if assessment.assessment_type == "diagnostic":
-        from app.services.lms.diagnostic_timer_service import estimate_question_times
-
-        try:
-            estimate_question_times(assessment_id)
-        except Exception as exc:
-            logger.warning("Timer estimation on publish failed: %s", exc)
-            # Don't just log-and-continue silently: the student-facing
-            # deadline (compute_attempt_deadline()) is computed
-            # independently and can end up disagreeing with the
-            # admin-set/previous time_limit_minutes with no visible
-            # indication anywhere. Persist a warning in the assessment
-            # meta (same JSON-in-description convention used elsewhere for
-            # diagnostics, e.g. weakness_cache) so publish/detail responses
-            # can surface it to the admin.
-            try:
-                meta = {}
-                if assessment.description:
-                    try:
-                        parsed = json.loads(assessment.description)
-                        if isinstance(parsed, dict):
-                            meta = parsed
-                    except (json.JSONDecodeError, TypeError):
-                        meta = {}
-                meta["timer_estimation_warning"] = (
-                    f"Automatic per-question time estimation failed ({exc}); "
-                    f"the configured time_limit_minutes may not match what "
-                    f"students actually get during the attempt."
-                )
-                assessment.description = json.dumps(meta, ensure_ascii=False)
-            except Exception:
-                logger.warning("Could not persist timer estimation warning", exc_info=True)
-        # Archive other published diagnostics for the same grade. Diagnostics are
-        # first-time managed per grade, so Grade 9 and Grade 10 can coexist.
-        others = (
-            db.query(Assessment)
-            .filter(
-                Assessment.assessment_type == "diagnostic",
-                Assessment.status == "published",
-                Assessment.grade_level == assessment.grade_level,
-                Assessment.id != assessment_id,
-            )
-            .all()
-        )
-        for other in others:
-            other.status = "archived"
-            other.superseded_at = datetime.utcnow()
-
     assessment.status = "published"
     assessment.superseded_at = None
     # Clear review gate once admin approves/publishes.
     assessment.requires_review = False
-    if assessment.assessment_type == "diagnostic" and assessment.description:
-        try:
-            meta = json.loads(assessment.description)
-            if isinstance(meta, dict) and meta.pop("awaiting_admin_approval", None) is not None:
-                assessment.description = json.dumps(meta, ensure_ascii=False)
-        except (json.JSONDecodeError, TypeError):
-            pass
     db.commit()
     db.refresh(assessment)
 
-    if assessment.assessment_type == "diagnostic":
-        try:
-            from app.services.lms import diagnostic_variant_service
-
-            # Pre-build same-concept / different-numbers variants for retakes.
-            diagnostic_variant_service.enqueue_pool_prewarm(assessment_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Variant pool prewarm on publish failed: %s", exc)
-
     return assessment
-
-
-def archive_diagnostic(assessment_id: int) -> Assessment:
-    """Archive a diagnostic so admin can upload a new one."""
-    db = get_db()
-    assessment = get_assessment(assessment_id)
-    if assessment.assessment_type != "diagnostic":
-        raise LMSValidationError("Not a diagnostic assessment")
-    # Only a diagnostic students could actually see is kept for them (see
-    # list_superseded_diagnostics); a draft that was never published just goes away.
-    if assessment.status == "published":
-        assessment.superseded_at = datetime.utcnow()
-    assessment.status = "archived"
-    db.commit()
-    db.refresh(assessment)
-    return assessment
-
-
-def list_superseded_diagnostics(grade_level: Optional[str]) -> List[Assessment]:
-    """Removed / replaced diagnostics of a grade that were once published, oldest first."""
-    grade = normalize_grade_level(grade_level)
-    if not grade:
-        return []
-    rows = (
-        get_db()
-        .query(Assessment)
-        .filter(
-            Assessment.assessment_type == "diagnostic",
-            Assessment.status == "archived",
-            Assessment.superseded_at.isnot(None),
-            Assessment.grade_level == grade,
-        )
-        .order_by(Assessment.superseded_at.asc(), Assessment.id.asc())
-        .all()
-    )
-    return [a for a in rows if a.questions]
-
-
-def get_active_platform_diagnostic(grade_level: Optional[str] = None) -> Optional[Assessment]:
-    """Return the published platform diagnostic, scoped by grade when provided."""
-    db = get_db()
-    q = db.query(Assessment).filter(
-            Assessment.assessment_type == "diagnostic",
-            Assessment.status == "published",
-        )
-    grade = normalize_grade_level(grade_level)
-    if grade:
-        q = q.filter(Assessment.grade_level == grade)
-    return (
-        q
-        .order_by(Assessment.updated_at.desc(), Assessment.id.desc())
-        .first()
-    )
 
 
 def list_assessments_by_teacher(

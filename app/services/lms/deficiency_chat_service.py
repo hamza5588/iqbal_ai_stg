@@ -16,7 +16,7 @@ from app.services.lms.mcq_utils import (
     resolve_correct_option_index,
     shuffle_options,
 )
-from app.services.lms.diagnostic_service import get_default_diagnostic, get_student_diagnostic
+from app.services.lms.study_pdf_service import study_set_for_student
 from app.services.lms.exceptions import LMSNotFoundError, LMSValidationError
 from app.services.lms.path_generator import get_weak_topics
 from app.services.lms.performance_service import analyze_attempt
@@ -108,7 +108,7 @@ def _difficulty_plan(score_percent: float, count: int) -> List[str]:
 
 
 def _get_target_threads(assessment_id: int) -> List[dict]:
-    """Return all target PDF threads for a diagnostic."""
+    """Return all PDF threads of a study set."""
     targets = assessment_service.list_target_pdfs(assessment_id)
     if targets:
         return targets
@@ -119,44 +119,23 @@ def _get_target_threads(assessment_id: int) -> List[dict]:
     return []
 
 
-def _resolve_target_pdf_context(student_id: int) -> Tuple[Optional[str], Optional[int], Optional[int]]:
-    """Return (primary target_rag_thread_id, owner_id, diagnostic_assessment_id)."""
-    db = get_db()
-    profile = db.query(StudentProfile).filter(StudentProfile.user_id == student_id).first()
-    if profile and profile.diagnostic_assessment_id:
-        try:
-            assessment = assessment_service.get_assessment(profile.diagnostic_assessment_id)
-            targets = _get_target_threads(assessment.id)
-            if targets:
-                return targets[0]["rag_thread_id"], assessment.created_by, assessment.id
-        except LMSNotFoundError:
-            pass
-
-    platform_diag = get_student_diagnostic(student_id)  # this grade's study PDFs, not the newest paper of any grade
-    if platform_diag:
-        targets = _get_target_threads(platform_diag.id)
-        if targets:
-            return targets[0]["rag_thread_id"], platform_diag.created_by, platform_diag.id
-    return None, None, None
-
-
 def _resolve_all_target_threads(student_id: int) -> Tuple[List[str], Optional[int], Optional[int]]:
-    """Return (all target thread ids, owner_id, diagnostic_assessment_id)."""
-    db = get_db()
-    profile = db.query(StudentProfile).filter(StudentProfile.user_id == student_id).first()
+    """Return (all target thread ids, owner_id, study set id) for this student.
+
+    The grade's current study PDFs win. A student who once took a diagnostic falls back to the
+    PDFs that came with it while their grade has none.
+    """
+    study_sets = [study_set_for_student(student_id)]
+    profile = get_db().query(StudentProfile).filter(StudentProfile.user_id == student_id).first()
     if profile and profile.diagnostic_assessment_id:
         try:
-            assessment = assessment_service.get_assessment(profile.diagnostic_assessment_id)
-            targets = _get_target_threads(assessment.id)
-            if targets:
-                return [t["rag_thread_id"] for t in targets], assessment.created_by, assessment.id
+            study_sets.append(assessment_service.get_assessment(profile.diagnostic_assessment_id))
         except LMSNotFoundError:
             pass
-    platform_diag = get_student_diagnostic(student_id)
-    if platform_diag:
-        targets = _get_target_threads(platform_diag.id)
+    for study_set in study_sets:
+        targets = _get_target_threads(study_set.id) if study_set else []
         if targets:
-            return [t["rag_thread_id"] for t in targets], platform_diag.created_by, platform_diag.id
+            return [t["rag_thread_id"] for t in targets], study_set.created_by, study_set.id
     return [], None, None
 
 
@@ -1679,7 +1658,7 @@ def _practice_weak_areas(student_id: int, diag_id: Optional[int]) -> List[dict]:
     tracked_domains = subtopic_mastery_service.domains_with_subtopic_data(student_id)
     if not live and not weak_subs:
         raise LMSValidationError(
-            "No weak areas found. Complete your diagnostic assessment first."
+            "No weak areas found yet. Take a quiz first."
         )
 
     attempt = None
@@ -1943,7 +1922,7 @@ def start_session(
         areas = _enrichment_areas(student_id, diag_id)
         if not areas:
             raise LMSValidationError(
-                "Finish your diagnostic assessment first to unlock challenge questions."
+                "Finish a quiz first to unlock challenge questions."
             )
         queue = _build_enrichment_queue(
             areas,

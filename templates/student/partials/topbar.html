@@ -1,6 +1,6 @@
 {% set sd_username = session.get('full_name') or session.get('username') or 'Student' %}
 <header class="sd-topbar">
-  <a class="sd-brand" href="#diagnostic" onclick="sdShowView('diagnostic'); return false;" aria-label="Modernage — Student Dashboard">
+  <a class="sd-brand" href="#learning-path" onclick="sdShowView('learning-path'); return false;" aria-label="Modernage — Student Dashboard">
     {% include 'partials/school_brand.html' %}
   </a>
   {% include 'student/partials/mainnav.html' %}

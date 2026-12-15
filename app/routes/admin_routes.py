@@ -113,7 +113,7 @@ def is_admin():
 
 @bp.route('/target-bank')
 @login_required
-@admin_section_required('diagnostic')
+@admin_section_required('study-pdfs')
 def target_bank_review():
     """Review extracted Target PDF MCQs (page preview, rendering, checks) before publishing."""
     return render_template('admin/target_bank_review.html')
@@ -206,7 +206,7 @@ def _name_problem(name: str, required: bool = False) -> str:
 
 
 def _class_standard_problem(value: str, role: str) -> str:
-    """Students need a real grade (it selects their diagnostic); teachers may list several."""
+    """Students need a real grade (it selects their study PDFs); teachers may list several."""
     from app.services.lms.grade_utils import normalize_grade, parse_teaching_grades
     if len(value) > 100:
         return 'Class standard is too long'

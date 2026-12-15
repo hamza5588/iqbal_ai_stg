@@ -52,7 +52,7 @@ ADMIN_PANEL_ROLES = (Role.ADMIN.value, Role.SUB_ADMIN.value)
 
 # Admin Console sections the limited "Admin" (sub_admin) role may open.
 # The Super Admin ("admin") can open every section.
-SUB_ADMIN_SECTIONS = frozenset({"diagnostic", "student-reports", "daily-usage", "analytics"})
+SUB_ADMIN_SECTIONS = frozenset({"study-pdfs", "student-reports", "daily-usage", "analytics"})
 
 
 def admin_sections_for_role(role_str) -> frozenset | None:

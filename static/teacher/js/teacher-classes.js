@@ -43,7 +43,6 @@
       state.loaded = true;
       fillGradeControls();
       render();
-      loadRetakeRequests();
       if (state.expandedId != null) loadDetail(state.expandedId, true);
     } catch (err) {
       list.innerHTML = '<div class="td-empty"><p class="td-error">' + U.esc(err.message || 'Failed to load classes.') + '</p></div>';
@@ -201,8 +200,8 @@
 
   /* ── Roster status + per-student progress panels ──
      Status is the same rule as Class Analytics → Roster (teacher-analytics.js studentStatus).
-     Panels read GET /classes/:id/students/:sid/progress/by-topic: per topic, every diagnostic
-     and quiz attempt that touched it, oldest first. */
+     Panels read GET /classes/:id/students/:sid/progress/by-topic: per topic, every
+     quiz attempt that touched it, oldest first. */
   function latestQuizScore(studentId) {
     var best = null;
     (state.quizzes || []).forEach(function (a) {
@@ -226,7 +225,6 @@
     not_attempted: '<span class="td-status-badge td-status-muted">NOT ATTEMPTED</span>'
   };
   var PANELS = {
-    diagnostic: { label: 'Diagnostic Progress', icon: 'fa-clipboard-check' },
     quiz: { label: 'Quiz Progress', icon: 'fa-list-check' },
     graph: { label: 'Graph', icon: 'fa-chart-line' }
   };
@@ -315,16 +313,14 @@
       PANELS[kind].label + ' — ' + U.esc(name) + '</h4>' +
       '<button type="button" class="td-btn td-btn-outline-blue td-btn-sm" onclick="tdClasses.openPanel(' + sid + ', \'' + kind + '\')">Close</button></div>';
     if (kind === 'graph') { el.innerHTML = head + graphHtml(sid, topics); drawGraphs(sid, topics); }
-    else el.innerHTML = head + typeProgressHtml(topics, kind);
+    else el.innerHTML = head + quizProgressHtml(topics);
   }
 
-  /* Diagnostic Progress / Quiz Progress: that assessment type only. */
-  function typeProgressHtml(topics, type) {
-    var word = type === 'diagnostic' ? 'diagnostic' : 'quiz';
+  function quizProgressHtml(topics) {
     var attempts = {};
     var rows = [];
     topics.forEach(function (t) {
-      var pts = scored(t.series || []).filter(function (p) { return p.assessment_type === type; });
+      var pts = scored(t.series || []);
       if (!pts.length) return;
       pts.forEach(function (p) {
         var a = attempts[p.attempt_id] || (attempts[p.attempt_id] = { label: p.label, at: p.submitted_at, correct: 0, total: 0, id: p.attempt_id });
@@ -334,7 +330,7 @@
       rows.push({ name: t.topic_name || ('Topic #' + t.topic_id), n: pts.length, first: pts[0], last: pts[pts.length - 1] });
     });
     if (!rows.length) {
-      return '<div class="td-empty" style="padding:18px;"><p>This student has not submitted a ' + word + ' yet.</p></div>';
+      return '<div class="td-empty" style="padding:18px;"><p>This student has not submitted a quiz yet.</p></div>';
     }
     var list = Object.keys(attempts).map(function (k) { return attempts[k]; })
       .sort(function (a, b) { return String(a.at || '').localeCompare(String(b.at || '')) || (a.id - b.id); });
@@ -356,16 +352,16 @@
     }).join('');
     var firstA = list[0], lastA = list[list.length - 1];
     var fp = firstA.total ? 100 * firstA.correct / firstA.total : 0, lp = lastA.total ? 100 * lastA.correct / lastA.total : 0;
-    var summary = list.length + ' ' + word + ' attempt' + (list.length === 1 ? '' : 's') + ' · ' +
+    var summary = list.length + ' quiz attempt' + (list.length === 1 ? '' : 's') + ' · ' +
       (list.length > 1 ? 'First ' + Math.round(fp) + '% → Latest ' + Math.round(lp) + '% (' + changeText(fp, lp) + ')' : 'Score ' + Math.round(lp) + '%');
     return '<p class="td-desc" style="margin:0 0 12px;">' + U.esc(summary) + '</p><div class="td-detail" style="padding:0;">' +
-      '<div class="td-detail-card"><h4>Attempts</h4><p class="td-desc">Every submitted ' + word + ', oldest first.</p>' +
-      '<div class="td-table-wrap"><table class="td-data"><thead><tr><th>#</th><th>' + (type === 'diagnostic' ? 'Diagnostic' : 'Quiz') + '</th><th>Date</th><th>Correct</th><th>Score</th></tr></thead><tbody>' + attemptRows + '</tbody></table></div></div>' +
-      '<div class="td-detail-card"><h4>By topic</h4><p class="td-desc">Latest ' + word + ' score per topic, weakest first.</p>' +
+      '<div class="td-detail-card"><h4>Attempts</h4><p class="td-desc">Every submitted quiz, oldest first.</p>' +
+      '<div class="td-table-wrap"><table class="td-data"><thead><tr><th>#</th><th>Quiz</th><th>Date</th><th>Correct</th><th>Score</th></tr></thead><tbody>' + attemptRows + '</tbody></table></div></div>' +
+      '<div class="td-detail-card"><h4>By topic</h4><p class="td-desc">Latest quiz score per topic, weakest first.</p>' +
       '<div class="td-table-wrap"><table class="td-data"><thead><tr><th>Topic</th><th>Attempts</th>' + (repeated ? '<th>First</th>' : '') + '<th>' + (repeated ? 'Latest' : 'Score') + '</th>' + (repeated ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + topicRows + '</tbody></table></div></div></div>';
   }
 
-  /* Graph: diagnostic + quiz together, one small chart per topic, plus an overall chart. */
+  /* Graph: one small chart per topic, plus an overall chart. */
   function graphCharts(topics) {
     var charts = topics.map(function (t) {
       return { title: t.topic_name || ('Topic #' + t.topic_id), points: scored(t.series || []) };
@@ -423,16 +419,15 @@
 
   function graphHtml(sid, topics) {
     var charts = graphCharts(topics);
-    if (!charts.length) return '<div class="td-empty" style="padding:18px;"><p>No diagnostic or quiz data for this student yet.</p></div>';
-    return '<p class="td-desc" style="margin:0 0 12px;">Where the student started and where they are now, per topic — diagnostic and quiz results together, weakest topic first. ' +
-      '<span class="td-legend-dot" style="background:#7c3aed;"></span> Diagnostic &nbsp; <span class="td-legend-dot" style="background:#6e4a88;"></span> Quiz</p>' +
+    if (!charts.length) return '<div class="td-empty" style="padding:18px;"><p>No quiz data for this student yet.</p></div>';
+    return '<p class="td-desc" style="margin:0 0 12px;">Where the student started and where they are now, per topic, weakest topic first.</p>' +
       '<div class="td-graph-grid">' + charts.map(function (c, i) {
         var first = c.points[0].score_percent, last = c.points[c.points.length - 1].score_percent;
         var stat = c.points.length > 1
           ? 'Started ' + Math.round(first) + '% → Now ' + Math.round(last) + '% (' + changeHtml(first, last) + ')'
           : 'Now ' + Math.round(last) + '% <span style="color:var(--td-muted);">(one assessment so far)</span>';
         var note = c.overall
-          ? '<p class="td-graph-note"><i class="fas fa-circle-info"></i> How this is calculated: after each diagnostic or quiz, we take the student’s most recent result in every topic assessed so far, then divide the total correct answers by the total questions. A later quiz replaces the earlier result only for the topics it covers. ' +
+          ? '<p class="td-graph-note"><i class="fas fa-circle-info"></i> How this is calculated: after each quiz, we take the student’s most recent result in every topic assessed so far, then divide the total correct answers by the total questions. A later quiz replaces the earlier result only for the topics it covers. ' +
             U.esc(overallExample(topics)) + '</p>'
           : '';
         return '<div class="td-detail-card' + (c.overall ? ' td-graph-overall' : '') + '"><h4>' + U.esc(c.title) + '</h4>' +
@@ -457,7 +452,7 @@
             fill: true, tension: .3, pointRadius: 5, pointHoverRadius: 6,
             // Dots at 0% and 100% sit on the chart edge; draw them whole instead of half-clipped.
             clip: false,
-            pointBackgroundColor: pts.map(function (p) { return p.assessment_type === 'diagnostic' ? '#7c3aed' : '#6e4a88'; })
+            pointBackgroundColor: '#6e4a88'
           }]
         },
         options: {
@@ -476,7 +471,7 @@
                 afterLabel: function (ctx) {
                   var p = pts[ctx.dataIndex];
                   if (!p) return '';
-                  var lines = [(p.assessment_type === 'diagnostic' ? 'Diagnostic' : 'Quiz') + ' · ' + fmtDate(p.submitted_at)];
+                  var lines = ['Quiz · ' + fmtDate(p.submitted_at)];
                   if (p.correct != null && p.total != null) lines.push(p.correct + '/' + p.total + ' correct');
                   return lines;
                 }
@@ -652,36 +647,7 @@
     }
   }
 
-  // Diagnostic retake requests (GET /api/lms/retake-requests, POST /retake-requests/:id/approve|deny).
-  async function loadRetakeRequests() {
-    var card = $('tdRetakeCard'), list = $('tdRetakeList');
-    if (!card || !list) return;
-    var rows = [];
-    try { rows = (await lmsApi('/api/lms/retake-requests')) || []; } catch (err) { rows = []; }
-    card.hidden = !rows.length;
-    list.innerHTML = rows.map(function (r) {
-      return '<div class="td-retake-row" data-retake-id="' + r.id + '">' +
-        '<div><b>' + U.esc(r.student_name || 'Student') + '</b>' +
-        '<span class="td-help">' + U.esc(r.assessment_title || 'Diagnostic') + (r.student_grade ? ' · Grade ' + U.esc(r.student_grade) : '') + '</span></div>' +
-        '<div class="td-retake-actions">' +
-        '<button type="button" class="td-btn td-btn-outline td-btn-sm" onclick="tdClasses.decideRetake(' + r.id + ', false)">Deny</button>' +
-        '<button type="button" class="td-btn td-btn-primary td-btn-sm" onclick="tdClasses.decideRetake(' + r.id + ', true)">Approve retake</button>' +
-        '</div></div>';
-    }).join('');
-  }
-
-  async function decideRetake(id, approve) {
-    try {
-      await lmsApi('/api/lms/retake-requests/' + id + '/' + (approve ? 'approve' : 'deny'), { method: 'POST' });
-      U.toast(approve ? 'Retake approved' : 'Retake request denied');
-    } catch (err) {
-      U.toast(err.message, 'error');
-    }
-    loadRetakeRequests();
-  }
-
   window.tdClasses = {
-    decideRetake: decideRetake,
     load: load, render: render, toggle: toggle, setTab: setTab,
     addStudents: addStudents, removeStudent: removeStudent, openPanel: openPanel,
     openCreate: openCreate, closeCreate: closeCreate, submitCreate: submitCreate,

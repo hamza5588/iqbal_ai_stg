@@ -67,7 +67,7 @@ body.ad-body { margin: 0; font-family: 'Inter', sans-serif; background: var(--ad
 .ad-main { flex: 1; min-width: 0; padding: 28px 32px 64px; }
 .ad-main-inner { max-width: 1400px; margin: 0 auto; }
 
-/* ── Page heads (icon badge + title + subtitle, as in Class Analytics / Diagnostic) ── */
+/* ── Page heads (icon badge + title + subtitle, as in Class Analytics) ── */
 .ad-page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 .ad-section-title { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .ad-icon-badge { width: 52px; height: 52px; border-radius: 14px; background: var(--ad-blue-50); border: 1px solid var(--ad-blue-100); color: var(--ad-blue-700); display: flex; align-items: center; justify-content: center; font-size: 21px; flex-shrink: 0; }
@@ -299,11 +299,6 @@ table.ad-table tbody tr:hover > td.ad-empty-cell { background: #fff; }
 .ad-empty-img { width: 72px; height: auto; opacity: .9; }
 .ad-empty-ic { width: 64px; height: 64px; border-radius: 18px; background: var(--ad-blue-50); color: var(--ad-blue-700); display: flex; align-items: center; justify-content: center; font-size: 24px; }
 
-/* ── Workflow steps (Diagnostic publish) ── */
-.ad-step { display: flex; align-items: center; gap: 12px; padding-top: 6px; }
-.ad-step-num { width: 30px; height: 30px; border-radius: 9px; background: var(--ad-blue-700); color: #fff; font-family: 'Poppins', sans-serif; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.ad-step b { display: block; font-size: 14.5px; color: var(--ad-blue-900); font-family: 'Poppins', sans-serif; font-weight: 600; }
-.ad-step span:not(.ad-step-num) { display: block; font-size: 12.5px; color: var(--ad-muted); }
 
 /* ── Progress (td-progress) ── */
 .ad-progress-head { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--ad-muted); margin-bottom: 6px; }
@@ -311,45 +306,44 @@ table.ad-table tbody tr:hover > td.ad-empty-cell { background: #fff; }
 .ad-progress-track { background: #e8eef7; border-radius: 20px; height: 10px; overflow: hidden; }
 .ad-progress-fill { height: 100%; border-radius: 20px; background: linear-gradient(90deg, #8763a3, #5f3c76); transition: width .3s ease; }
 
-/* ── Diagnostic section on the shared tokens (markup rendered by lms-admin-diagnostic.js) ── */
-.ad-body #diagnostic-section .d-stats { gap: 10px; }
-.ad-body #diagnostic-section .d-stat { border: none; border-radius: 12px; background: var(--ad-blue-50); padding: 10px 16px; min-width: 92px; text-align: center; }
-.ad-body #diagnostic-section .d-stat b { font-family: 'Poppins', sans-serif; font-size: 22px; color: var(--ad-blue-900); }
-.ad-body #diagnostic-section .d-stat span { color: var(--ad-blue-700); font-size: 11px; letter-spacing: .4px; }
-.ad-body #diagnostic-section .d-stat.live { background: var(--ad-green-bg); }
-.ad-body #diagnostic-section .d-stat.live b, .ad-body #diagnostic-section .d-stat.live span { color: #15803d; }
-.ad-body #diagnostic-section .d-stat.pdfs { background: var(--ad-purple-bg); }
-.ad-body #diagnostic-section .d-stat.pdfs b, .ad-body #diagnostic-section .d-stat.pdfs span { color: var(--ad-purple); }
-.ad-body #diagnostic-section .d-note { border-radius: 12px; padding: 12px 16px; font-size: 13.5px; font-weight: 500; }
-.ad-body #diagnostic-section .d-hub, .ad-body #diagnostic-section .d-lib { border-color: var(--ad-line); border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, .03); }
-.ad-body #diagnostic-section .d-tabs { background: #fbfdff; padding: 0; }
-.ad-body #diagnostic-section .d-tab { flex: 1; max-width: 260px; font-size: 14.5px; padding: 14px 18px; border-bottom-width: 3px; color: var(--ad-ink); font-weight: 600; }
-.ad-body #diagnostic-section .d-tab.is-active { background: var(--ad-blue-50); color: var(--ad-blue-700); border-bottom-color: var(--ad-blue-700); font-weight: 700; }
-.ad-body #diagnostic-section .d-tab-panel { padding: 20px 22px 22px; }
-.ad-body #diagnostic-section .d-label { font-size: 13px; color: var(--ad-ink); }
-.ad-body #diagnostic-section .d-input, .ad-body #diagnostic-section .d-select { border-color: var(--ad-line); border-radius: 10px; padding: 10px 13px; background-color: var(--ad-bg); font-size: 14px; }
-.ad-body #diagnostic-section .d-input:focus, .ad-body #diagnostic-section .d-select:focus { background-color: #fff; }
-.ad-body #diagnostic-section .d-drop { border: 1.5px dashed #cbb9d8; border-radius: 12px; background: #fbfafc; padding: 16px 18px; min-height: 84px; }
-.ad-body #diagnostic-section .d-drop:hover, .ad-body #diagnostic-section .d-drop.is-dragover { border-color: var(--ad-blue-700); background: var(--ad-blue-50); }
-.ad-body #diagnostic-section .d-drop i { font-size: 22px; color: var(--ad-blue-700); }
-.ad-body #diagnostic-section .d-btn { border-radius: 10px; padding: 12px 18px; font-size: 14.5px; }
-.ad-body #diagnostic-section .d-btn:hover { background: var(--ad-blue-800); }
-.ad-body #diagnostic-section .d-grade-pill { border-radius: 20px; border-color: var(--ad-line); padding: 6px 14px; }
-.ad-body #diagnostic-section .d-grade-pill.is-selected { background: var(--ad-blue-700); border-color: var(--ad-blue-700); }
-.ad-body #diagnostic-section .d-lib { padding: 20px 22px 22px; }
-.ad-body #diagnostic-section .d-filters { background: #f1f5f9; border-radius: 10px; padding: 4px; }
-.ad-body #diagnostic-section .d-filter { font-size: 13px; padding: 7px 12px; border-radius: 8px; }
-.ad-body #diagnostic-section .d-filter.is-active { color: var(--ad-blue-700); }
-.ad-body #diagnostic-section .d-filter .count { font-size: 12px; }
-/* library rows: 6px left status bar like the student diagnostic list (blue = live, grey = draft/archived) */
-.ad-body #diagnostic-section .d-row { border: 1px solid var(--ad-line); border-left: 6px solid var(--ad-blue-600); border-radius: 12px; padding: 14px 18px; }
-.ad-body #diagnostic-section .d-row:hover { border-color: #d9cce3; border-left-color: var(--ad-blue-700); box-shadow: 0 4px 14px rgba(95, 60, 118, .06); }
-.ad-body #diagnostic-section .d-row.is-muted { border-left-color: #94a3b8; opacity: 1; background: #fbfcfe; }
-.ad-body #diagnostic-section .d-row-title { font-family: 'Poppins', sans-serif; color: var(--ad-blue-900); font-size: 16px; }
-.ad-body #diagnostic-section .d-chip { border-radius: 20px; padding: 3px 10px; font-size: 11px; letter-spacing: .3px; }
-.ad-body #diagnostic-section .d-chip.live { background: var(--ad-green-bg); color: #15803d; }
-.ad-body #diagnostic-section .d-empty { text-align: center; padding: 34px 16px; color: var(--ad-muted); font-size: 14px; background: var(--ad-bg); border-radius: 12px; }
-.ad-body #diagnostic-section .d-empty::before { content: ""; display: block; width: 64px; height: 64px; margin: 0 auto 12px; background: url("../icons/diagnostic.png") center / contain no-repeat; opacity: .9; }
+/* ── Study PDFs (rows rendered by study-pdfs.js) ── */
+.sp-fields { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; }
+.sp-fields .ad-field + .ad-field { margin-top: 0; }
+.ad-field .sp-drop { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; margin: 0; padding: 12px 16px; border: 1.5px dashed #cbb9d8; border-radius: 10px; background: #fbfafc; color: var(--ad-muted); font-size: 14px; font-weight: 500; cursor: pointer; }
+.sp-drop i { color: var(--ad-blue-700); font-size: 18px; }
+.sp-drop b { color: var(--ad-blue-700); }
+.sp-drop:hover, .sp-drop.is-over { border-color: var(--ad-blue-700); background: var(--ad-blue-50); }
+.sp-drop:focus-within { border-color: var(--ad-blue-700); box-shadow: 0 0 0 3px rgba(135, 99, 163, .2); }
+.sp-drop input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.sp-picked { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
+.sp-picked:empty, .sp-msg:empty { display: none; }
+.sp-picked li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--ad-line); border-radius: 10px; font-size: 14px; }
+.sp-picked li i, .sp-pdf > i { color: var(--ad-red); }
+.sp-picked span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sp-picked small { color: var(--ad-muted); white-space: nowrap; }
+.sp-picked button { border: 0; background: none; color: var(--ad-muted); cursor: pointer; padding: 6px; }
+.sp-picked button i { color: inherit; }
+.sp-progress { margin-top: 16px; }
+.sp-msg { margin: 14px 0 0; font-size: 14px; font-weight: 600; }
+.sp-msg.is-ok { color: #15803d; }
+.sp-msg.is-bad { color: var(--ad-red); }
+#spSubmit { margin-top: 18px; }
+.sp-pdf { display: flex; align-items: flex-start; gap: 14px; padding: 16px 0; border-top: 1px solid var(--ad-line); }
+.sp-pdf:last-child { padding-bottom: 0; }
+.sp-pdf > i { font-size: 20px; margin-top: 2px; }
+.sp-pdf-main { flex: 1; min-width: 0; display: grid; gap: 8px; }
+.sp-pdf-main b { color: var(--ad-ink); font-size: 15px; overflow-wrap: anywhere; }
+.sp-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sp-status .ad-pill { text-transform: none; white-space: normal; }
+.sp-link { border: 0; background: none; padding: 0; font-size: 13px; font-weight: 700; color: var(--ad-blue-700); cursor: pointer; }
+.sp-link:hover { text-decoration: underline; }
+.sp-actions { display: flex; gap: 8px; flex-shrink: 0; }
+@media (max-width: 720px) {
+  .sp-fields { grid-template-columns: minmax(0, 1fr); }
+  .sp-pdf { flex-wrap: wrap; }
+  .sp-actions { width: 100%; }
+  .sp-actions .ad-btn { flex: 1; justify-content: center; }
+}
 
 /* ── Responsive ──────────────────────────────────────────── */
 @media (max-width: 1180px) {
@@ -384,25 +378,12 @@ table.ad-table tbody tr:hover > td.ad-empty-cell { background: #fff; }
   .ad-toast { right: 12px; left: 12px; min-width: 0; }
   .ad-subtabs { gap: 16px; overflow-x: auto; flex-wrap: nowrap; }
   .ad-stab { white-space: nowrap; font-size: 13.5px; }
-  .ad-body #diagnostic-section .d-stats { width: 100%; }
-  .ad-body #diagnostic-section .d-stat { flex: 1; min-width: 0; }
-  .ad-body #diagnostic-section .d-tab-panel, .ad-body #diagnostic-section .d-lib { padding: 16px; }
 }
 @media (max-width: 420px) {
   .ad-console-pill { display: none; }
 }
 
-/* Diagnostic library heading in the design heading style */
-.ad-body #diagnostic-section .d-lib-head h3 { font-family: "Poppins", sans-serif; color: var(--ad-blue-900); font-weight: 700; font-size: 17px; }
 
-/* step headers carry only the step name; the field label + help underneath explain the file */
-.ad-step b .ad-opt { display: inline; font-family: 'Inter', sans-serif; font-weight: 500; font-size: 13px; color: var(--ad-muted); }
-@media (max-width: 720px) {
-  .ad-body #diagnostic-section .d-row-top { flex-direction: column; align-items: stretch; }
-  .ad-body #diagnostic-section .d-row-top > * { width: 100%; }
-  .ad-body #diagnostic-section .d-row-meta { flex-wrap: wrap; }
-  .ad-body #diagnostic-section .d-row-meta span { white-space: nowrap; }
-}
 /* Student study groups and template-compatible performance reporting */
 .sr-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; align-items:end; margin-bottom:16px; }
 .sr-primary-filters { margin-bottom:10px; }
@@ -493,103 +474,6 @@ table.ad-table tbody tr:hover > td.ad-empty-cell { background: #fff; }
 @media (max-width:900px) { .sr-filters .sr-primary-filters { grid-template-columns:1fr 1fr; } .sr-wide { grid-column:1 / -1; } }
 @media (max-width:640px) { .sr-filters .sr-primary-filters { grid-template-columns:1fr; } .sr-form-foot { flex-direction:column; align-items:stretch; margin:16px -16px -16px; padding:12px 16px; } .sr-files li { flex-wrap:wrap; } .sr-file-meta { justify-content:flex-start; } }
 
-/* ── Diagnostic Assessment layout: paired upload steps, calm library rows ── */
-.ad-body #diagnostic-section .d-stat, .ad-body #diagnostic-section .d-stat.live, .ad-body #diagnostic-section .d-stat.pdfs { background: #fff; border: 1px solid var(--ad-line); min-width: 96px; }
-.ad-body #diagnostic-section .d-stat b, .ad-body #diagnostic-section .d-stat.pdfs b { color: var(--ad-blue-900); font-variant-numeric: tabular-nums; }
-.ad-body #diagnostic-section .d-stat span, .ad-body #diagnostic-section .d-stat.pdfs span { color: var(--ad-muted); text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; }
-.ad-body #diagnostic-section .d-note { background: var(--ad-blue-50); border-color: var(--ad-blue-100); color: var(--ad-blue-900); }
-.ad-body #diagnostic-section .d-note i { color: var(--ad-blue-700); margin-right: 9px; }
-.ad-body #diagnostic-section .d-hub { scroll-margin-top: calc(var(--ad-topbar-h) + 16px); }
-.ad-body #diagnostic-section .d-tabs { background: #fff; padding: 0 22px; gap: 26px; }
-.ad-body #diagnostic-section .d-tab { flex: none; padding: 16px 2px 13px; color: var(--ad-muted); display: inline-flex; align-items: center; gap: 9px; }
-.ad-body #diagnostic-section .d-tab:hover { color: var(--ad-blue-700); }
-.ad-body #diagnostic-section .d-tab.is-active { background: none; }
-.ad-body #diagnostic-section .d-stack { gap: 22px; }
-.ad-body #diagnostic-section .d-block { min-width: 0; }
-.ad-body #diagnostic-section .ad-step { padding-top: 0; margin-bottom: 14px; }
-.ad-body #diagnostic-section .ad-step label { margin: 0; font: inherit; color: inherit; }
-.ad-body #diagnostic-section .ad-step-num { border-radius: 50%; }
-.ad-body #diagnostic-section .d-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
-.ad-body #diagnostic-section .d-upload-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; align-items: start; }
-.ad-body #diagnostic-section .d-drop > i { width: 44px; height: 44px; border-radius: 11px; background: var(--ad-blue-50); display: inline-flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
-.ad-body #diagnostic-section .d-drop:hover > i, .ad-body #diagnostic-section .d-drop.is-dragover > i { background: #fff; }
-.ad-body #diagnostic-section .d-drop strong { font-size: 14.5px; }
-.ad-body #diagnostic-section .d-drop span span { font-size: 12.5px; }
-.ad-body #diagnostic-section .d-drop:focus-within { border-color: var(--ad-blue-700); box-shadow: 0 0 0 3px rgba(135, 99, 163, .2); }
-.ad-body #diagnostic-section .d-file-picked, .ad-body #diagnostic-section .d-file-list li { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; padding: 8px 10px 8px 12px; border: 1px solid var(--ad-line); border-radius: 10px; background: #fff; font-size: 13.5px; font-weight: 600; color: var(--ad-ink); }
-.ad-body #diagnostic-section .d-file-picked { margin-top: 10px; padding: 11px 12px; }
-.ad-body #diagnostic-section .d-file-picked span { flex: 1; min-width: 0; }
-.ad-body #diagnostic-section .d-file-picked i { color: var(--ad-green); }
-.ad-body #diagnostic-section .d-file-list li > i { color: #f87171; }
-.ad-body #diagnostic-section .d-file-picked small, .ad-body #diagnostic-section .d-file-list small { color: var(--ad-muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.ad-body #diagnostic-section .d-file-list { margin-top: 10px; gap: 8px; }
-.ad-body #diagnostic-section .d-file-count { margin: 10px 0 0; font-size: 12.5px; font-weight: 700; color: var(--ad-blue-700); }
-.ad-body #diagnostic-section .d-file-picked:empty, .ad-body #diagnostic-section .d-file-list:empty, .ad-body #diagnostic-section .d-status:empty, .ad-body #diagnostic-section .d-grade-pills:empty { display: none; }
-.ad-body #diagnostic-section .d-status { margin: 0; font-size: 13.5px; color: var(--ad-muted); }
-.ad-body #diagnostic-section .d-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 -22px -22px; padding: 14px 22px; border-top: 1px solid var(--ad-line); background: #fbfafc; }
-.ad-body #diagnostic-section .d-form-foot p { margin: 0; font-size: 13px; color: var(--ad-muted); }
-.ad-body #diagnostic-section .d-form-foot p i { color: var(--ad-blue-500); margin-right: 8px; }
-.ad-body #diagnostic-section .d-btn { padding: 11px 20px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
-.ad-body #diagnostic-section .d-lib-head { align-items: center; padding-bottom: 14px; margin-bottom: 16px; }
-.ad-body #diagnostic-section .d-lib-head p { font-size: 13px; margin: 3px 0 0; }
-.ad-body #diagnostic-section .d-lib-link { font-weight: 700; color: var(--ad-blue-700); white-space: nowrap; }
-.ad-body #diagnostic-section .d-lib-link:hover { text-decoration: underline; }
-.ad-body #diagnostic-section .d-lib-link i { font-size: 11px; margin-left: 6px; }
-.ad-body #diagnostic-section .d-rows { gap: 14px; }
-.ad-body #diagnostic-section .d-row, .ad-body #diagnostic-section .d-row:hover, .ad-body #diagnostic-section .d-row.is-muted { border-left: 1px solid var(--ad-line); }
-.ad-body #diagnostic-section .d-row { padding: 16px 18px; }
-.ad-body #diagnostic-section .d-row:hover { border-color: #d9cce3; }
-.ad-body #diagnostic-section .d-row-top { align-items: center; flex-wrap: nowrap; }
-.ad-body #diagnostic-section .d-row-main { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1; }
-.ad-body #diagnostic-section .d-grade-tile { width: 54px; height: 54px; border-radius: 12px; background: var(--ad-blue-50); border: 1px solid var(--ad-blue-100); color: var(--ad-blue-700); display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; }
-.ad-body #diagnostic-section .d-grade-tile small { font-size: 10.5px; font-weight: 600; line-height: 1.2; }
-.ad-body #diagnostic-section .d-grade-tile b { font-family: 'Poppins', sans-serif; font-size: 20px; line-height: 1.15; }
-.ad-body #diagnostic-section .d-row.is-muted .d-grade-tile, .ad-body #diagnostic-section .d-grade-tile.is-unset { background: #f1f5f9; border-color: var(--ad-line); color: var(--ad-muted); }
-.ad-body #diagnostic-section .d-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ad-body #diagnostic-section .d-row-head .d-chip { flex-shrink: 0; text-transform: none; font-weight: 700; letter-spacing: 0; font-size: 12px; }
-.ad-body #diagnostic-section .d-row-title { min-width: 0; font-weight: 600; }
-.ad-body #diagnostic-section .d-row-meta { gap: 0; font-size: 13px; }
-.ad-body #diagnostic-section .d-row-meta span + span::before { content: "·"; margin: 0 8px; }
-.ad-body #diagnostic-section .d-actions { gap: 8px; flex-shrink: 0; }
-.ad-body #diagnostic-section .d-action { font-size: 13px; padding: 8px 13px; border-radius: 9px; }
-.ad-body #diagnostic-section .d-row-top .d-action.danger { border-color: transparent; background: none; }
-.ad-body #diagnostic-section .d-row-top .d-action.danger:hover { background: var(--ad-red-bg); }
-.ad-body #diagnostic-section .d-pdfs { margin-top: 14px; padding-top: 14px; border-top-color: var(--ad-line); }
-.ad-body #diagnostic-section .d-pdfs-label { font-size: 12.5px; letter-spacing: 0; text-transform: none; color: var(--ad-muted); margin-bottom: 8px; }
-.ad-body #diagnostic-section .d-pdf-grid { display: flex; flex-direction: column; gap: 10px; }
-.ad-body #diagnostic-section .d-pdf-card { border: 1px solid var(--ad-line); border-radius: 11px; background: #fff; padding: 8px 10px 10px 14px; min-width: 0; }
-.ad-body #diagnostic-section .d-pdf-item { gap: 6px; padding: 0; font-size: 14px; font-weight: 600; color: var(--ad-ink); }
-.ad-body #diagnostic-section .d-pdf-item > span { flex: 1; min-width: 0; margin-left: 4px; }
-.ad-body #diagnostic-section .d-pdf-x { margin: 0; width: 32px; height: 32px; padding: 0; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--ad-muted); font-size: 13px; }
-.ad-body #diagnostic-section .d-pdf-x:hover { background: var(--ad-blue-50); color: var(--ad-blue-700); }
-.ad-body #diagnostic-section .d-pdf-x.is-danger:hover { background: var(--ad-red-bg); color: var(--ad-red); }
-.ad-body #diagnostic-section .d-bank-status { margin: 6px 4px 0 0; padding: 8px 12px; border-radius: 9px; font-size: 13px; justify-content: space-between; flex-wrap: nowrap; }
-.ad-body #diagnostic-section .d-bank-status > span { min-width: 0; overflow-wrap: anywhere; }
-.ad-body #diagnostic-section .d-bank-status .d-action { padding: 6px 12px; flex-shrink: 0; }
-.ad-body #diagnostic-section .d-bank-status.is-ok { background: none; padding: 2px 0 0; justify-content: flex-start; }
-.ad-body #diagnostic-section .d-bank-status.is-ok::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ad-green); flex-shrink: 0; }
-.ad-body #diagnostic-section .d-pdf-empty { font-size: 13.5px; }
-.ad-body #diagnostic-section .d-pdf-empty.is-muted { color: var(--ad-muted); }
-.ad-body #diagnostic-section button:focus-visible, .ad-body #diagnostic-section a:focus-visible { outline: 2px solid var(--ad-blue-500); outline-offset: 2px; }
-@media (max-width: 1180px) {
-  .ad-body #diagnostic-section .d-row-top { flex-direction: column; align-items: stretch; }
-  .ad-body #diagnostic-section .d-actions { flex-wrap: wrap; }
-}
-@media (max-width: 860px) {
-  .ad-body #diagnostic-section .d-upload-grid, .ad-body #diagnostic-section .d-fields { grid-template-columns: 1fr; }
-}
-@media (max-width: 720px) {
-  .ad-body #diagnostic-section .d-tabs { padding: 0 16px; gap: 20px; }
-  .ad-body #diagnostic-section .d-form-foot { flex-direction: column; align-items: stretch; margin: 0 -16px -16px; padding: 14px 16px; }
-  .ad-body #diagnostic-section .d-row { padding: 14px; }
-  .ad-body #diagnostic-section .d-row-head { flex-wrap: wrap; gap: 4px 8px; }
-  .ad-body #diagnostic-section .d-row-title { flex-basis: 100%; white-space: normal; }
-  .ad-body #diagnostic-section .d-row-top .d-action { flex: 1 1 auto; justify-content: center; }
-  .ad-body #diagnostic-section .d-bank-status:not(.is-ok) { flex-direction: column; align-items: stretch; }
-  .ad-body #diagnostic-section .d-bank-status .d-action { justify-content: center; }
-  .ad-body #diagnostic-section .d-filters { display: flex; width: 100%; }
-  .ad-body #diagnostic-section .d-filter { flex: 1; padding: 8px 4px; white-space: nowrap; }
-}
 /* Report filters: labels and controls on one line */
 .sr-filters .sr-primary-filters { align-items: start; }
 .sr-filters .sr-primary-filters .ad-field { margin-top: 0; }

@@ -1,12 +1,12 @@
 {# 03 — My Learning Path. Topic rows from the dashboard mastery data, path steps from the learning path
-   (student-learning-path.js). Attempt history lives on its own screens: Diagnostic (Taken) and My Classes (quizzes). #}
+   (student-learning-path.js). Attempt history lives in My Classes (quizzes). #}
 {% include 'student/partials/stat_cards.html' %}
 
 <div class="sd-card">
   <div class="sd-head-row">
     <div class="sd-section-title">
       <div class="sd-icon-badge"><img src="{{ url_for('static', filename='student/icons/my-learning-path.png') }}?v=me1209" alt=""></div>
-      <div><h2>My Learning Path</h2><p class="sd-desc">Personalized practice based on your diagnostic results to help you improve.</p></div>
+      <div><h2>My Learning Path</h2><p class="sd-desc">Personalized practice based on your quiz results to help you improve.</p></div>
     </div>
     <div class="sd-toolbar">
       <div class="sd-search"><i class="fas fa-search"></i>

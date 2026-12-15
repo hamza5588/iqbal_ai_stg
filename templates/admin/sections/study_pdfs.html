@@ -1,0 +1,38 @@
+{% from 'admin/partials/page_head.html' import page_head %}
+{# Study PDFs per grade: what Learning Chat and AI Guided Practice teach from.
+   The lists are filled by static/admin/js/study-pdfs.js. #}
+<div id="study-pdfs-section" class="section hidden">
+    {{ page_head('Study PDFs', 'The material Learning Chat and AI Guided Practice teach from, one set per grade.', icon='fa-book-reader') }}
+
+    <form class="ad-card" id="spForm" onsubmit="spUpload(event)">
+        <div class="ad-card-head">
+            <div class="ad-section-title"><div><h3>Add PDFs</h3><p>Students of the chosen grade practise from these files.</p></div></div>
+        </div>
+        <div class="sp-fields">
+            <div class="ad-field">
+                <label for="spGrade">Grade</label>
+                <select id="spGrade" required>
+                    <option value="">Choose a grade</option>
+                    {% for g in range(1, 13) %}<option value="{{ g }}">Grade {{ g }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="ad-field">
+                <label for="spFiles">PDF files</label>
+                <label class="sp-drop" id="spDrop">
+                    <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i>
+                    <span><b>Choose files</b> or drop them here</span>
+                    <input type="file" id="spFiles" accept="application/pdf,.pdf" multiple>
+                </label>
+            </div>
+        </div>
+        <ul class="sp-picked" id="spPicked"></ul>
+        <div class="sp-progress hidden" id="spProgress" role="status">
+            <div class="ad-progress-head"><span id="spProgressText"></span><strong id="spProgressPct"></strong></div>
+            <div class="ad-progress-track"><div class="ad-progress-fill" id="spProgressFill" style="width:0"></div></div>
+        </div>
+        <p class="sp-msg" id="spMsg" role="alert"></p>
+        <button type="submit" class="ad-btn ad-btn-primary" id="spSubmit"><i class="fas fa-upload"></i> Upload PDFs</button>
+    </form>
+
+    <div id="spList"></div>
+</div>

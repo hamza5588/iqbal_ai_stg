@@ -1,4 +1,4 @@
-/* Student dashboard shell — views (hash routing), diagnostic gate, top stat cards, toasts, avatar menu,
+/* Student dashboard shell — views (hash routing), top stat cards, toasts, avatar menu,
    join class, logout, and the shared result renderer. Loaded first: lms-core.js reuses escapeHtml and
    lmsShowToast() forwards to showToast(). */
 (function () {
@@ -96,20 +96,16 @@
   };
 
   /* ── Views ─────────────────────────────────────────────────────────────
-     Top-level: diagnostic, learning-path, classes.
+     Top-level: learning-path, classes, ai-guided-practice.
      General AI Tutor (#tutor) is hidden — deep links redirect to learning-path.
      Flows opened from them (need live state, never a landing target):
-     diagnostic-quiz (lms-student.js), learning-chat (lms-deficiency-chat.js), lesson (student-lessons.js). */
-  // AI Guided Practice is deliberately NOT gated: it needs no diagnostic or Learning Path.
-  var TOP_VIEWS = ['diagnostic', 'learning-path', 'classes', 'ai-guided-practice'];
-  var FLOW_PARENT = { 'diagnostic-quiz': 'diagnostic', 'learning-chat': 'learning-path', 'lesson': 'classes', 'ai-guided-session': 'ai-guided-practice' };
-  var GATED = { 'learning-path': 1, 'classes': 1, 'learning-chat': 1, 'lesson': 1 };
-  var flows = { 'diagnostic-quiz': false, 'learning-chat': false, 'lesson': false, 'ai-guided-session': false };
+     learning-chat (lms-deficiency-chat.js), lesson (student-lessons.js). */
+  var TOP_VIEWS = ['learning-path', 'classes', 'ai-guided-practice'];
+  var FLOW_PARENT = { 'learning-chat': 'learning-path', 'lesson': 'classes', 'ai-guided-session': 'ai-guided-practice' };
+  var flows = { 'learning-chat': false, 'lesson': false, 'ai-guided-session': false };
   var pendingSurfaceClose = {};
   var current = null;
   window.sdViews = window.sdViews || {};
-
-  function needsDiagnostic() { return !!window._lmsNeedsDiagnostic; }
 
   function activate(view) {
     document.querySelectorAll('.sd-view').forEach(function (el) {
@@ -134,24 +130,8 @@
     }
   }
 
-  /** Leave the current flow view. Returns false if the flow may not be left (mandatory diagnostic). */
+  /** Leave the current flow view, closing whatever it had open. */
   function leaveCurrent(target) {
-    if (current === 'diagnostic-quiz' && target !== 'diagnostic-quiz' && flows['diagnostic-quiz']) {
-      // AI Guided Practice does not depend on the diagnostic, so it is the one place a
-      // student may go while the mandatory diagnostic is open (answers are saved by
-      // closeLmsDiagnostic). Every other destination stays locked.
-      var toPractice = target === 'ai-guided-practice' || target === 'ai-guided-session';
-      if (window._lmsDiagnosticMandatory && !window._lmsDiagnosticAllowClose && !toPractice) {
-        window.showToast('Please complete and submit the diagnostic assessment first.', 'error');
-        return false;
-      }
-      pendingSurfaceClose['diagnostic-quiz'] = true;
-      if (typeof closeLmsDiagnostic === 'function') {
-        var wasAllowed = window._lmsDiagnosticAllowClose;
-        if (toPractice) window._lmsDiagnosticAllowClose = true;  // checked synchronously on entry
-        try { closeLmsDiagnostic(); } finally { window._lmsDiagnosticAllowClose = wasAllowed; }
-      }
-    }
     if (current === 'learning-chat' && target !== 'learning-chat' && flows['learning-chat']) {
       pendingSurfaceClose['learning-chat'] = true;
       if (typeof closeDeficiencyChat === 'function') closeDeficiencyChat();
@@ -164,25 +144,16 @@
       var mod = window.sdViews.lesson;
       if (mod && typeof mod.onLeave === 'function') mod.onLeave();
     }
-    return true;
   }
 
   window.sdShowView = function (view, opts) {
     opts = opts || {};
     // General student AI Tutor is retired from the UI; send deep links elsewhere.
     if (view === 'tutor') view = 'learning-path';
-    if (!document.getElementById('view-' + view)) view = 'diagnostic';
+    if (!document.getElementById('view-' + view)) view = 'learning-path';
     if (FLOW_PARENT[view] && !flows[view] && !opts.flow) view = FLOW_PARENT[view];
-    if (GATED[view] && needsDiagnostic()) {
-      window.showToast('Complete your diagnostic assessment first.', 'error');
-      if (current !== 'diagnostic-quiz' && typeof openLmsDiagnostic === 'function') openLmsDiagnostic();
-      return false;
-    }
     if (view === current) { window.scrollTo({ top: 0, behavior: 'auto' }); return true; }
-    if (!leaveCurrent(view)) {
-      if (current) { try { history.replaceState(null, '', '#' + current); } catch (e) { /* ignore */ } }
-      return false;
-    }
+    leaveCurrent(view);
     activate(view);
     return true;
   };
@@ -195,12 +166,12 @@
 
   function openFlow(view) {
     flows[view] = true;
-    // A close still in flight (e.g. awaiting the diagnostic answer re-save) is
+    // A close still in flight is
     // abandoned by the flow itself when it reopens; don't let its flag swallow
     // the next real close.
     pendingSurfaceClose[view] = false;
     if (current === view) { window.scrollTo({ top: 0, behavior: 'auto' }); return; }
-    if (!leaveCurrent(view)) return;
+    leaveCurrent(view);
     activate(view);
   }
   function closeFlow(view) {
@@ -208,21 +179,13 @@
     if (pendingSurfaceClose[view]) { pendingSurfaceClose[view] = false; return; }
     if (current === view) activate(FLOW_PARENT[view]);
   }
-  // Surface hooks used by lms-student.js / lms-deficiency-chat.js / student-lessons.js.
-  window.sdOpenDiagnosticView = function () { openFlow('diagnostic-quiz'); };
-  window.sdCloseDiagnosticView = function () { closeFlow('diagnostic-quiz'); if (window.sdRefreshDiagnostic) window.sdRefreshDiagnostic(); };
+  // Surface hooks used by lms-deficiency-chat.js / student-lessons.js.
   window.sdOpenLearningChatView = function () { openFlow('learning-chat'); };
   window.sdCloseLearningChatView = function () { closeFlow('learning-chat'); };
   window.sdOpenLessonView = function () { openFlow('lesson'); };
   window.sdCloseLessonView = function () { closeFlow('lesson'); };
   window.sdOpenAigpSessionView = function () { openFlow('ai-guided-session'); };
   window.sdCloseAigpSessionView = function () { closeFlow('ai-guided-session'); };
-
-  window.sdOnDiagnosticGate = function (locked) {
-    document.querySelectorAll('.sd-navbtn').forEach(function (a) {
-      a.classList.toggle('locked', !!locked && !!GATED[a.getAttribute('data-view')]);
-    });
-  };
 
   /* ── Dashboard data → top stat cards ── */
   window.sdDashboard = null;
@@ -239,12 +202,8 @@
   function setAll(sel, fn) { document.querySelectorAll('[data-stat="' + sel + '"]').forEach(fn); }
 
   function renderStatCards(d) {
-    var diagDone = !!(d.onboarding && d.onboarding.diagnostic_completed);
-    // Usually 0 or 1; more when the admin replaced a diagnostic the student had not taken yet.
-    var pendingDiag = d.onboarding && d.onboarding.pending_diagnostic_count;
-    var pendingText = diagDone ? '0' : '1';
-    if (pendingDiag != null) pendingText = String(diagDone ? pendingDiag : Math.max(1, pendingDiag));
-    setAll('pending-diag', function (el) { el.textContent = pendingText; });
+    var pending = d.onboarding && d.onboarding.pending_assignment_count;
+    setAll('pending-quiz', function (el) { el.textContent = pending != null ? String(pending) : '–'; });
     var weak = d.weak_topics || [];
     setAll('weak-count', function (el) { el.textContent = String(weak.length); });
     setAll('weak-chips', function (el) {
@@ -254,7 +213,7 @@
             var pct = t.score_percent != null ? Math.round(t.score_percent) + '%' : '';
             return '<span class="sd-tag-chip" title="' + escapeHtml(name + (pct ? ' — ' + pct : '')) + '">' + escapeHtml(name) + '</span>';
           }).join('')
-        : '<small>' + (diagDone ? 'No weak topics right now.' : 'Take the diagnostic to find them.') + '</small>';
+        : '<small>' + ((d.mastery || []).length ? 'No weak topics right now.' : 'Take a quiz to find them.') + '</small>';
     });
     setAll('weak-toggle', function (el) { el.hidden = weak.length <= 10; });
     var prog = d.learning_path_progress || {};
@@ -266,12 +225,11 @@
   }
 
   var _dashInFlight = null;
-  /* Kept under the old name: lms-student.js, lms-deficiency-chat.js and the quiz flow call it to refresh. */
+  /* Kept under the old name: lms-deficiency-chat.js and the quiz flow call it to refresh. */
   window.loadLmsStudentDashboard = function () {
     if (_dashInFlight) return _dashInFlight;
     _dashInFlight = lmsApi('/api/lms/students/me/dashboard').then(function (d) {
       window.sdDashboard = d;
-      if (d && d.onboarding) window._lmsNeedsDiagnostic = !d.onboarding.diagnostic_completed;
       renderStatCards(d);
       dashboardListeners.forEach(function (fn) { try { fn(d); } catch (e) { console.warn(e); } });
       return d;
@@ -281,7 +239,7 @@
     return _dashInFlight;
   };
 
-  /* ── Shared result renderer (diagnostic results, quiz review, diagnostic hub) ── */
+  /* ── Shared result renderer (quiz review) ── */
   function pctClass(p) { return p == null ? '' : (p >= 70 ? '' : (p >= 40 ? 'mid' : 'low')); }
   window.sdPctClass = pctClass;
   function tile(t, cls) {
@@ -354,13 +312,8 @@
     return '<div class="sd-result-body">' + col1 + col2 + col3 + '</div>';
   };
 
-  /* ── Join class (was in the old page; same API + diagnostic gate) ── */
+  /* ── Join class (was in the old page; same API) ── */
   window.openLmsJoinClassModal = function () {
-    if (window.lmsStudentNeedsDiagnostic && window.lmsStudentNeedsDiagnostic()) {
-      if (typeof lmsShowToast === 'function') lmsShowToast('Complete your diagnostic assessment first.', 'error');
-      if (typeof openLmsDiagnostic === 'function') openLmsDiagnostic();
-      return;
-    }
     lmsOpenModal('lmsJoinClassModal');
     document.getElementById('lmsJoinClassError').textContent = '';
     var input = document.getElementById('lmsJoinCodeInput');
@@ -396,27 +349,6 @@
     }
   };
 
-  /* ── Onboarding gate (same rule as the old page: diagnostic first) ── */
-  async function initLmsOnboardingGate() {
-    var ob = CFG.onboarding || {};
-    try {
-      ob = await lmsApi('/api/lms/students/me/onboarding-status');
-    } catch (e) { /* fall back to the server-rendered status */ }
-    window._lmsNeedsDiagnostic = ob && ob.diagnostic_completed === false;
-    // A deep link to AI Guided Practice opens it directly; it does not need the diagnostic.
-    var startHash = (window.location.hash || '').replace(/^#/, '');
-    if (window._lmsNeedsDiagnostic && (startHash === 'ai-guided-practice' || startHash === 'ai-guided-session')) {
-      if (typeof setLmsDiagnosticGate === 'function') setLmsDiagnosticGate(true);
-      return false;
-    }
-    if (window._lmsNeedsDiagnostic) {
-      if (typeof setLmsDiagnosticGate === 'function') setLmsDiagnosticGate(true);
-      if (typeof openLmsDiagnostic === 'function') openLmsDiagnostic();
-      return true;
-    }
-    return false;
-  }
-
   function hideLoadingOverlay() {
     var el = document.getElementById('loading-overlay');
     if (!el) return;
@@ -424,21 +356,14 @@
     setTimeout(function () { el.remove(); }, 300);
   }
 
-  document.addEventListener('DOMContentLoaded', async function () {
-    // Server-rendered status first so gated views never flash before the fetch returns.
-    var ob = CFG.onboarding || {};
-    window._lmsNeedsDiagnostic = ob.diagnostic_completed === false;
-    window.sdOnDiagnosticGate(window._lmsNeedsDiagnostic);
+  document.addEventListener('DOMContentLoaded', function () {
     lmsApi('/api/lms/users/me/grade-profile').then(function (p) {
       window.sdGradeLabel = p && (p.grade_label || p.grade) || '';
     }).catch(function () {});
 
-    var gated = await initLmsOnboardingGate();
-    if (!gated) {
-      var start = (window.location.hash || '').replace(/^#/, '');
-      if (TOP_VIEWS.indexOf(start) === -1) start = FLOW_PARENT[start] || 'diagnostic';
-      window.sdShowView(start);
-    }
+    var start = (window.location.hash || '').replace(/^#/, '');
+    if (TOP_VIEWS.indexOf(start) === -1) start = FLOW_PARENT[start] || 'learning-path';
+    window.sdShowView(start);
     window.loadLmsStudentDashboard();
     hideLoadingOverlay();
   });

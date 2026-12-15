@@ -17,7 +17,7 @@ import zipfile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func
 
 from app.models.database_models import SystemSettings, TutorDailyUsage, User
 from app.models.lms_models import (
@@ -347,9 +347,10 @@ def _learning_since_previous(
 def _automatic_test_types(db, rows) -> dict[tuple[int, int], str]:
     """(student_id, assessment_id) -> Baseline / FollowUp for the live Analytics page.
 
-    What the admin marked always wins. An unmarked quiz is a FollowUp; an unmarked diagnostic is
-    the student's Baseline when it is the first one they ever submitted, otherwise a FollowUp.
-    The first one is looked up in all their attempts, so it does not depend on the chosen dates.
+    What the admin marked always wins. Otherwise the first test a student ever submitted is their
+    Baseline and the rest are FollowUps. Students from the time of diagnostics keep their first
+    diagnostic as Baseline. The first one is looked up in all their attempts, so it does not
+    depend on the chosen dates.
     """
     marked = {row[3].assessment_id: row[3].test_type for row in rows if row[3] is not None}
     student_ids = {row[2].id for row in rows}
@@ -361,21 +362,26 @@ def _automatic_test_types(db, rows) -> dict[tuple[int, int], str]:
     cohort_marked = {
         row.assessment_id for row in db.query(AssessmentReportClassification).filter_by(cohort_key="default")
     }
-    baseline_of: dict[int, int] = {}
+    first_diagnostic: dict[int, int] = {}
+    first_test: dict[int, int] = {}
     has_marked_baseline = set()
-    taken = db.query(AssessmentAttempt.student_id, AssessmentAttempt.assessment_id).join(
+    taken = db.query(
+        AssessmentAttempt.student_id, AssessmentAttempt.assessment_id, Assessment.assessment_type
+    ).join(
         Assessment, Assessment.id == AssessmentAttempt.assessment_id
     ).filter(
         AssessmentAttempt.student_id.in_(student_ids or {-1}),
         AssessmentAttempt.status == "submitted",
         AssessmentAttempt.submitted_at.isnot(None),
-        or_(Assessment.assessment_type == "diagnostic", Assessment.id.in_(cohort_baselines or {-1})),
     ).order_by(AssessmentAttempt.submitted_at, AssessmentAttempt.id)
-    for student_id, assessment_id in taken:
+    for student_id, assessment_id, kind in taken:
         if assessment_id in cohort_baselines:
             has_marked_baseline.add(student_id)
         elif assessment_id not in cohort_marked:
-            baseline_of.setdefault(student_id, assessment_id)
+            first_test.setdefault(student_id, assessment_id)
+            if kind == "diagnostic":
+                first_diagnostic.setdefault(student_id, assessment_id)
+    baseline_of = {**first_test, **first_diagnostic}
     result = {}
     for _, assessment, student, _ in rows:
         automatic = (

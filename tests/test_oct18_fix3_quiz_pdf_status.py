@@ -80,16 +80,8 @@ def test_quiz_functions_have_no_statusEl_reference_at_all(fn, nxt):
     assert not re.search(r"\bstatusEl\b", body), f"{fn} references `statusEl`"
 
 
-def test_statusEl_declared_only_in_publishLmsDiagnostic():
-    src = _read(HUBS)
-    decls = [m.start() for m in re.finditer(r"\b(?:const|let|var)\s+statusEl\b", src)]
-    assert len(decls) == 1
-    diag = _fn_src(src, "async function publishLmsDiagnostic(", "\n    }\n")
-    start = src.index("async function publishLmsDiagnostic(")
-    assert start < decls[0] < start + len(diag)
-    # every statusEl use in the file sits inside publishLmsDiagnostic
-    for m in re.finditer(r"\bstatusEl\b", src):
-        assert start <= m.start() < start + len(diag), f"statusEl used outside publishLmsDiagnostic at offset {m.start()}"
+def test_undeclared_statusEl_is_gone():
+    assert not re.search(r"\bstatusEl\b", _read(HUBS))
 
 
 def test_create_form_status_has_live_region():

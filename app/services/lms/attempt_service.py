@@ -32,7 +32,7 @@ def attempt_question_ids(attempt: AssessmentAttempt) -> List[int]:
     return [aq.question_id for aq in sorted(assessment.questions, key=lambda x: x.sort_order)]
 
 TIME_OVER_MESSAGE = (
-    "Time is up. Your diagnostic was submitted automatically — "
+    "Time is up. Your test was submitted automatically — "
     "every question you answered has been scored."
 )
 
@@ -60,23 +60,6 @@ def _merge_time_spent(existing, incoming) -> Optional[int]:
     if existing is None:
         return incoming_sec
     return max(int(existing or 0), incoming_sec)
-
-
-def _student_completed_diagnostic(student_id: int, assessment_id: int) -> bool:
-    db = get_db()
-    profile = db.query(StudentProfile).filter(StudentProfile.user_id == student_id).first()
-    if profile and profile.diagnostic_completed:
-        return True
-    submitted = (
-        db.query(AssessmentAttempt)
-        .filter(
-            AssessmentAttempt.student_id == student_id,
-            AssessmentAttempt.assessment_id == assessment_id,
-            AssessmentAttempt.status == "submitted",
-        )
-        .first()
-    )
-    return submitted is not None
 
 
 def _student_completed_quiz(student_id: int, assessment_id: int) -> bool:
@@ -292,102 +275,36 @@ def finalize_expired_attempt(attempt_id: int) -> dict:
     return _score_and_finalize(attempt, assessment, timed_out=True)
 
 
-def finalize_expired_diagnostic_if_needed(
-    student_id: int, assessment_id: int, assignment_id: Optional[int] = None
-) -> Optional[dict]:
-    existing = _find_in_progress_attempt(student_id, assessment_id, assignment_id)
-    if existing and _attempt_is_expired(existing):
-        return finalize_expired_attempt(existing.id)
-    return None
-
-
-def _submitted_diagnostic_count(student_id: int, assessment_id: int) -> int:
-    db = get_db()
-    return (
-        db.query(AssessmentAttempt)
-        .filter(
-            AssessmentAttempt.student_id == student_id,
-            AssessmentAttempt.assessment_id == assessment_id,
-            AssessmentAttempt.status == "submitted",
-        )
-        .count()
-    )
-
-
 def start_attempt(
     student_id: int,
     assessment_id: int,
     assignment_id: Optional[int] = None,
-    retake: bool = False,
     *,
     client_fingerprint: Optional[str] = None,
     skip_security_gate: bool = False,
 ) -> tuple[AssessmentAttempt, bool, bool]:
     """Start or resume an attempt. Returns (attempt, resumed, already_completed).
 
-    ``already_completed`` is True when this call did not start/resume a live
-    attempt but instead handed back a previously-finished one because
-    retakes aren't allowed (diagnostic: ever; quiz: raises instead, see
-    below) -- so callers can be explicit about it instead of having to
-    guess from response shape alone (quiz raises LMSValidationError with a
-    clear message on retake; diagnostic returns 200 with the existing
-    attempt, so it needs its own explicit flag).
+    ``already_completed`` is True when the attempt ran out of time and was submitted
+    just now. A quiz that was already submitted raises instead: no retakes.
     """
     from app.services.lms import exam_security_service
 
     assessment = get_assessment(assessment_id)
     auth = {"seb": {"ok": False, "method": None}}
     if not skip_security_gate:
-        # Learning Chat / Guided Practice never call this path; only quizzes/diagnostics.
+        # Learning Chat / Guided Practice never call this path; only quizzes.
         auth = exam_security_service.authorize_start(
             assessment, client_fingerprint=client_fingerprint
         )
-    # A diagnostic the admin removed / replaced stays startable for students of that
-    # grade who still owe it (checked against the student's queue below).
-    replaced_diagnostic = (
-        assessment.assessment_type == "diagnostic"
-        and assessment.status == "archived"
-        and assessment.superseded_at is not None
-    )
-    if assessment.status != "published" and not replaced_diagnostic:
+    if assessment.assessment_type != "quiz":
+        raise LMSValidationError("This test is not available")
+    if assessment.status != "published":
         raise LMSValidationError("Assessment is not published")
 
-    is_diagnostic_retake = False
-    if assessment.assessment_type == "diagnostic":
-        from app.services.lms import diagnostic_service
+    from app.services.lms.assignment_service import resolve_student_quiz_assignment
 
-        # Must match GET /diagnostics/default: the diagnostics for THIS student's
-        # grade — the published one, plus replaced ones they have not taken yet.
-        queue_ids = [a.id for a in diagnostic_service.get_student_diagnostic_queue(student_id)]
-        if assessment_id not in queue_ids:
-            raise LMSValidationError("This diagnostic is not available")
-        assignment_id = None
-        timeout = finalize_expired_diagnostic_if_needed(student_id, assessment_id)
-        if timeout and not retake:
-            return get_attempt(timeout["attempt_id"]), False, True
-        # "Completed" is per diagnostic: a student who finished an earlier diagnostic
-        # takes a newly published one as a normal first attempt. Only a second go at a
-        # diagnostic they already submitted is a retake (teacher approval, checked below).
-        latest = get_latest_submitted_attempt(student_id, assessment_id)
-        if latest:
-            if not retake or replaced_diagnostic:
-                return latest, False, True
-            is_diagnostic_retake = True
-        elif not _find_in_progress_attempt(student_id, assessment_id):
-            # In order: an earlier diagnostic the student still owes comes first.
-            pending = diagnostic_service.get_student_pending_diagnostics(student_id)
-            if pending and pending[0].id != assessment_id:
-                raise LMSValidationError(
-                    "Please complete your earlier diagnostic assessment first, then start this one."
-                )
-    elif assessment.assessment_type == "quiz":
-        from app.services.lms.assignment_service import resolve_student_quiz_assignment
-
-        assignment_id = resolve_student_quiz_assignment(
-            student_id, assessment_id, assignment_id
-        )
-    else:
-        raise LMSValidationError("Unsupported assessment type")
+    assignment_id = resolve_student_quiz_assignment(student_id, assessment_id, assignment_id)
 
     db = get_db()
     existing = _find_in_progress_attempt(student_id, assessment_id, assignment_id)
@@ -431,17 +348,11 @@ def start_attempt(
         )
         return existing, True, False
 
-    if assessment.assessment_type == "quiz" and _student_completed_quiz(student_id, assessment_id):
+    if _student_completed_quiz(student_id, assessment_id):
         raise LMSValidationError(
             "You have already completed this quiz. Retakes are not allowed. "
             "If your teacher needs another attempt, they must create and assign a different quiz."
         )
-
-    if is_diagnostic_retake:
-        # Not self-service: needs an approved request (raises with the reason otherwise).
-        from app.services.lms import retake_request_service
-
-        retake_request_service.consume_approval(student_id, assessment_id)
 
     attempt = AssessmentAttempt(
         student_id=student_id,
@@ -452,35 +363,8 @@ def start_attempt(
         last_seen_at=datetime.utcnow(),
     )
 
-    if is_diagnostic_retake:
-        from app.services.lms import diagnostic_variant_service
-
-        attempt_number = _submitted_diagnostic_count(student_id, assessment_id) + 1
-        try:
-            q_ids = diagnostic_variant_service.question_set_for_attempt(
-                assessment_id, attempt_number, student_id=student_id
-            )
-            if q_ids:
-                import json as _json
-
-                attempt.question_ids_json = _json.dumps(q_ids)
-                attempt.max_score = float(len(q_ids))
-        except Exception as exc:  # noqa: BLE001 - never block a retake
-            logger.warning("Retake question-set build failed for student %s: %s", student_id, exc)
-
-    if assessment.assessment_type == "diagnostic":
-        from app.services.lms.diagnostic_timer_service import compute_attempt_deadline
-
-        total_seconds = compute_attempt_deadline(assessment_id)
-        attempt.expires_at = datetime.utcnow() + timedelta(seconds=total_seconds)
-    elif (
-        assessment.assessment_type == "quiz"
-        and assessment.time_limit_minutes
-        and int(assessment.time_limit_minutes) > 0
-    ):
-        attempt.expires_at = datetime.utcnow() + timedelta(
-            minutes=int(assessment.time_limit_minutes)
-        )
+    if assessment.time_limit_minutes and int(assessment.time_limit_minutes) > 0:
+        attempt.expires_at = datetime.utcnow() + timedelta(minutes=int(assessment.time_limit_minutes))
 
     db.add(attempt)
     db.commit()
@@ -488,14 +372,6 @@ def start_attempt(
     exam_security_service.bind_attempt_security(
         attempt, assessment, seb_ok=False, client_fingerprint=client_fingerprint
     )
-
-    if is_diagnostic_retake:
-        try:
-            from app.services.lms import diagnostic_variant_service
-
-            diagnostic_variant_service.enqueue_pool_prewarm(assessment_id)
-        except Exception:  # noqa: BLE001
-            pass
 
     return attempt, False, False
 
@@ -1149,7 +1025,8 @@ def list_student_attempts(student_id: int, limit: int = 50) -> List[dict]:
     db = get_db()
     rows = (
         db.query(AssessmentAttempt)
-        .filter(AssessmentAttempt.student_id == student_id)
+        .join(Assessment, Assessment.id == AssessmentAttempt.assessment_id)
+        .filter(AssessmentAttempt.student_id == student_id, Assessment.assessment_type == "quiz")
         .order_by(AssessmentAttempt.started_at.desc())
         .limit(limit)
         .all()
@@ -1163,20 +1040,13 @@ def list_student_attempts(student_id: int, limit: int = 50) -> List[dict]:
         if assessment_ids
         else {}
     )
-    type_label = {"diagnostic": "Diagnostic Assessment", "quiz": "Quiz"}
     result = []
     for a in rows:
         pct = None
         if a.status == "submitted" and a.max_score:
             pct = round(100.0 * (a.score or 0) / a.max_score, 1)
         s = assessments.get(a.assessment_id)
-        a_type = s.assessment_type if s else "quiz"
-        if a_type == "diagnostic":
-            # Admins title diagnostics "unit22" / "8" / "10" - meaningless to a
-            # student; the type is the useful label.
-            title = "Diagnostic Assessment"
-        else:
-            title = (s.title if s and s.title else None) or type_label.get(a_type, "Assessment")
+        title = (s.title if s else None) or "Quiz"
         score_val = None
         max_score_val = None
         if a.status == "submitted":
@@ -1187,7 +1057,7 @@ def list_student_attempts(student_id: int, limit: int = 50) -> List[dict]:
                 "attempt_id": a.id,
                 "assessment_id": a.assessment_id,
                 "assignment_id": a.assignment_id,
-                "assessment_type": a_type,
+                "assessment_type": "quiz",
                 "title": title,
                 "status": a.status,
                 "score": score_val,

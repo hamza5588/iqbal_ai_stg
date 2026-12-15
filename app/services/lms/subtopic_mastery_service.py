@@ -386,7 +386,7 @@ def recompute_scores(student_id: int, subtopic_ids: Optional[Iterable[int]] = No
         for (source_type, _sid), (c, t, at, dom) in evs.items():
             prev_pct = state[0] if state else None
             state = apply_event(state, source_type, c, t)
-            if source_type == "diagnostic" and baseline is None:
+            if source_type in ASSESSMENT_SOURCES and baseline is None:
                 baseline = 100.0 * c / t
             if source_type in ASSESSMENT_SOURCES:
                 latest_assess = 100.0 * c / t

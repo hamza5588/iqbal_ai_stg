@@ -1,10 +1,8 @@
 {% extends 'student/base.html' %}
 {# Single authenticated entry (/student-dashboard). Each screen is a view switched by student-shell.js
-   (#diagnostic, #learning-path, #classes, #ai-guided-practice, #tutor) plus the full-page flows opened from them
-   (#diagnostic-quiz, #learning-chat, #lesson, #ai-guided-session). #}
+   (#learning-path, #classes, #ai-guided-practice, #tutor) plus the full-page flows opened from them
+   (#learning-chat, #lesson, #ai-guided-session). #}
 {% block content %}
-  <section id="view-diagnostic" class="sd-view" data-view="diagnostic">{% include 'student/diagnostic/index.html' %}</section>
-  <section id="view-diagnostic-quiz" class="sd-view" data-view="diagnostic-quiz" data-nav="diagnostic">{% include 'student/diagnostic/quiz.html' %}</section>
   <section id="view-learning-path" class="sd-view" data-view="learning-path">{% include 'student/learning_path/index.html' %}</section>
   <section id="view-learning-chat" class="sd-view" data-view="learning-chat" data-nav="learning-path">{% include 'student/learning_path/practice.html' %}</section>
   <section id="view-classes" class="sd-view" data-view="classes">{% include 'student/classes/index.html' %}</section>

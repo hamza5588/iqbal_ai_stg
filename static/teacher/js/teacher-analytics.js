@@ -1,7 +1,7 @@
 /* Teacher → Class Analytics (screens 07–11). Same endpoints as the legacy analytics modal (lms-panels.js):
    GET /api/lms/classes/mine
    GET /api/lms/classes/:id/students                         (roster: overall_progress, is_struggling, weak_topics…)
-   GET /api/lms/classes/:id/students/:sid/progress/by-topic  (per-topic diagnostic + quiz series)
+   GET /api/lms/classes/:id/students/:sid/progress/by-topic  (per-topic quiz series)
    GET /api/lms/classes/:id/analytics/quizzes                (assignments + student_results)
    GET /api/lms/classes/:id/analytics/struggling
    Topic Performance (/analytics/topics) stays hidden per product decision d10856c. */
@@ -312,7 +312,7 @@
     el = $('tdProgDetail-' + sid);
     if (!el) return;
     if (!topics.length) {
-      el.innerHTML = '<div class="td-empty" style="grid-column:1/-1;padding:18px;"><p>No diagnostic or quiz data for this student yet.</p></div>';
+      el.innerHTML = '<div class="td-empty" style="grid-column:1/-1;padding:18px;"><p>No quiz data for this student yet.</p></div>';
       return;
     }
     var bars = topics.map(function (t) {
@@ -328,7 +328,7 @@
       return '<option value="' + i + '"' + (i === idx ? ' selected' : '') + '>' + U.esc(t.topic_name || ('Topic #' + t.topic_id)) + '</option>';
     }).join('');
     el.innerHTML =
-      '<div class="td-detail-card"><h4>Topic Progress</h4><p class="td-desc">Latest diagnostic / quiz score per topic.</p>' + bars + '</div>' +
+      '<div class="td-detail-card"><h4>Topic Progress</h4><p class="td-desc">Latest quiz score per topic.</p>' + bars + '</div>' +
       '<div class="td-detail-card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">' +
         '<h4 style="margin:0;">Score Over Time</h4>' +
         '<select class="td-select" style="min-width:0;padding:6px 30px 6px 10px;font-size:13px;" aria-label="Topic" onclick="event.stopPropagation()" onchange="tdAnalytics.setChartTopic(' + sid + ', this.value)">' + opts + '</select></div>' +
@@ -363,7 +363,7 @@
         labels: series.map(function (s) { return s.label || 'Assessment'; }),
         datasets: [{
           data: data, borderColor: '#6e4a88', backgroundColor: 'rgba(110, 74, 136, .10)', fill: true, tension: .3,
-          pointBackgroundColor: series.map(function (s) { return s.assessment_type === 'diagnostic' ? '#7c3aed' : '#6e4a88'; }),
+          pointBackgroundColor: '#6e4a88',
           pointRadius: 5, pointHoverRadius: 6, spanGaps: true
         }]
       },
@@ -381,7 +381,7 @@
               afterLabel: function (ctx) {
                 var p = series[ctx.dataIndex];
                 if (!p) return '';
-                var lines = [p.assessment_type === 'diagnostic' ? 'Diagnostic' : 'Quiz'];
+                var lines = [];
                 if (p.correct != null && p.total != null) lines.push(p.correct + '/' + p.total + ' correct');
                 return lines;
               }
@@ -498,7 +498,7 @@
             return '<tr><td>' + U.esc(x.p.label || 'Assessment') + '<br><small style="color:var(--td-muted);">' + U.esc(x.topic || '') + '</small></td>' +
               '<td style="color:' + (pct < 50 ? 'var(--td-red)' : 'var(--td-ink)') + ';font-weight:700;">' + U.esc(score) + '</td><td>' + U.esc(fmtDate(x.p.submitted_at)) + '</td></tr>';
           }).join('') + '</tbody></table></div>'
-        : '<p class="td-desc">No diagnostic or quiz attempts yet.</p>');
+        : '<p class="td-desc">No quiz attempts yet.</p>');
     } catch (err) {
       card.innerHTML = head + '<p class="td-error">' + U.esc(err.message) + '</p>';
     }

@@ -577,10 +577,9 @@ def test_nav_has_independent_ai_guided_practice_tab():
     assert "student-ai-guided-practice.js" in _read("templates/student/base.html")
 
 
-def test_ai_guided_practice_is_not_gated_by_diagnostic():
+def test_student_shell_has_no_diagnostic_gate():
     shell = _read("static/student/js/student-shell.js")
-    gated = re.search(r"var GATED = \{([^}]*)\}", shell).group(1)
-    assert "ai-guided" not in gated
+    assert "GATED" not in shell and "diagnostic" not in shell.lower()
     assert "'ai-guided-practice'" in re.search(r"var TOP_VIEWS = \[([^\]]*)\]", shell).group(1)
 
 

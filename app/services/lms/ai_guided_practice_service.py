@@ -522,9 +522,9 @@ def on_target_pdf_attached(
 
 def _student_target_pdfs(student_id: int) -> Tuple[Optional[object], List[dict]]:
     from app.services.lms.deficiency_chat_service import _get_target_threads
-    from app.services.lms.diagnostic_service import get_student_diagnostic
+    from app.services.lms.study_pdf_service import study_set_for_student
 
-    diag = get_student_diagnostic(student_id)
+    diag = study_set_for_student(student_id)
     if not diag:
         return None, []
     return diag, _get_target_threads(diag.id)
@@ -572,7 +572,7 @@ def _student_grade(student_id: int) -> Optional[str]:
     try:
         from app.services.lms import class_service
 
-        return class_service.get_student_diagnostic_grade(student_id)
+        return class_service.get_student_study_grade(student_id)
     except Exception:  # noqa: BLE001
         return None
 

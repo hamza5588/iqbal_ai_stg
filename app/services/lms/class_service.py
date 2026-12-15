@@ -35,12 +35,12 @@ def get_student_grade(student_id: int) -> Optional[str]:
     return normalize_grade(user.class_standard)
 
 
-def get_student_diagnostic_grade(student_id: int) -> Optional[str]:
-    """Grade used to pick the student's diagnostic: the profile grade, else their class's.
+def get_student_study_grade(student_id: int) -> Optional[str]:
+    """Grade used to pick the student's study PDFs: the profile grade, else their class's.
 
     A student whose profile grade is blank but who sits in a Grade 6 class is a Grade 6
-    student. Without this fallback the diagnostic lookup had no grade to filter on and
-    handed them the newest diagnostic of any grade.
+    student. Without this fallback the lookup had no grade to filter on and handed
+    them the newest material of any grade.
     """
     grade = get_student_grade(student_id)
     if grade:

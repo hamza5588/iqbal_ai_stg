@@ -280,7 +280,7 @@ def get_progress_over_time(student_id: int) -> List[dict]:
 
 
 def get_topic_assessment_series(student_id: int) -> dict:
-    """Per-topic scores across diagnostic + quiz attempts (chronological).
+    """Per-topic scores across quiz attempts (chronological).
 
     Powers the teacher Topic Progress chart: X = assessments that touched
     the topic (dynamic), Y = score_percent — so teachers can see topic-wise
@@ -295,7 +295,7 @@ def get_topic_assessment_series(student_id: int) -> dict:
         .filter(
             AssessmentAttempt.student_id == student_id,
             AssessmentAttempt.status == "submitted",
-            Assessment.assessment_type.in_(("diagnostic", "quiz")),
+            Assessment.assessment_type == "quiz",
         )
         .order_by(
             AssessmentAttempt.submitted_at.asc(),
@@ -309,10 +309,7 @@ def get_topic_assessment_series(student_id: int) -> dict:
         breakdown = topic_breakdown_for_attempt(attempt.id)
         if not breakdown:
             continue
-        if assessment.assessment_type == "diagnostic":
-            label = "Diagnostic"
-        else:
-            label = (assessment.title or "").strip() or f"Quiz #{assessment.id}"
+        label = (assessment.title or "").strip() or f"Quiz #{assessment.id}"
         for row in breakdown:
             tid = row.get("topic_id")
             if not tid:
@@ -419,7 +416,7 @@ def aggregate_class_subtopics(class_id: int, teacher_id: int, domain_topic_id: O
       StudentTopicScore (unchanged); ``subtopic_question_weighted_percent`` is
       the question-weighted roll-up of its subtopics.
     * ``baseline_average`` / ``latest_assessment_average`` compare the first
-      diagnostic with the most recent Baseline/Follow-up per student.
+      assessment with the most recent one per student.
     """
     from app.models.lms_models import (
         AttemptAnswer,
@@ -671,7 +668,7 @@ def parameter_breakdowns(student_ids: List[int], users: dict) -> dict:
                 pair = st["attempts"].setdefault(key, [0, 0])
                 pair[0] += 1 if e.is_correct else 0
                 pair[1] += 1
-                if e.source_type == "diagnostic" and st["baseline"] is None:
+                if st["baseline"] is None and e.source_type in ("diagnostic", "quiz"):
                     st["baseline"] = key
                 st["latest"] = key  # evidence is ordered oldest-first
 

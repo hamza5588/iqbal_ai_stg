@@ -115,11 +115,6 @@
 
   /* "My Quizzes" now lives in My Classes (quizzes per class). */
   window.openLmsStudentHub = function () {
-    if (window.lmsStudentNeedsDiagnostic && window.lmsStudentNeedsDiagnostic()) {
-      if (typeof lmsShowToast === 'function') lmsShowToast('Complete your diagnostic assessment first.', 'error');
-      if (typeof openLmsDiagnostic === 'function') openLmsDiagnostic();
-      return;
-    }
     window.sdShowView('classes');
   };
   /* Once a quiz has started the student can only submit it (or close the whole browser,
@@ -565,7 +560,7 @@
       var shownFor = Date.now() - startedAt;
       if (shownFor < 700) await new Promise(function (r) { setTimeout(r, 700 - shownFor); });
       if (typeof window.lmsSetAssessmentCopyGuard === 'function') window.lmsSetAssessmentCopyGuard(false);
-      // Close the question screen for good (as the diagnostic does); the score gets its own screen.
+      // Close the question screen for good ; the score gets its own screen.
       if (takingEl) takingEl.innerHTML = '';
       show('lmsQuizResult');
       setTitle(timeExpired ? 'Time\'s Up — Quiz Submitted' : 'Quiz Submitted');

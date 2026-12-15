@@ -66,6 +66,8 @@ from typing import Dict, List, Optional, Tuple
 
 import pymupdf
 from dotenv import load_dotenv
+
+from app.services.quiz.math_text import tidy_extracted_blanks
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from pydantic import BaseModel, ConfigDict, Field
@@ -1513,10 +1515,10 @@ def cleanup_extraction(result: QuizExtraction) -> QuizExtraction:
 
     for question in result.questions:
         data = question.model_dump()
-        data["question"] = _strip_question_prefix(
+        data["question"] = tidy_extracted_blanks(_strip_question_prefix(
             question.question_no,
             question.question,
-        )
+        ))
         for index, option in enumerate(data.get("options") or []):
             option["text"] = _sanitize_text(option.get("text") or "")
             data["options"][index] = option

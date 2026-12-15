@@ -109,8 +109,8 @@ function showSection(sectionName) {
         loadLessons();
     } else if (sectionName === 'documents') {
         loadDocuments();
-    } else if (sectionName === 'diagnostic') {
-        loadAdminDiagnostics();
+    } else if (sectionName === 'study-pdfs') {
+        loadStudyPdfs();
     } else if (sectionName === 'analytics') {
         adLoadAnalytics();
     } else if (sectionName === 'theme') {
@@ -581,7 +581,7 @@ async function createUser(event) {
         medium: document.getElementById('create-medium').value.trim() || 'N/A'
     };
     if (data.role === 'student' && data.class_standard === 'N/A') {
-        // a student's grade decides which diagnostic they get
+        // a student's grade decides which study PDFs they get
         showNotification('Class Standard (grade 1-12) is required for students', 'error');
         return;
     }

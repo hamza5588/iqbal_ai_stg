@@ -19,19 +19,6 @@ from app.services.lms import (
     tutor_service,
 )
 from app.services.lms import deficiency_chat_service
-from app.services.lms.diagnostic_pdf_service import (
-    generate_diagnostic_questions,
-    get_diagnostic_status,
-    list_diagnostic_target_pdfs,
-    list_pdf_topics,
-    list_target_pdf_topics,
-    remove_target_pdf_entry,
-    upload_diagnostic_bundle,
-    upload_diagnostic_pdf,
-    upload_target_pdf,
-)
-from app.services.lms import diagnostic_service
-from app.services.lms.diagnostic_service import get_student_diagnostic_dict, list_admin_diagnostics
 from app.services.lms.exceptions import LMSNotFoundError, LMSValidationError, LMSError, UnansweredQuestionsError
 from app.services.quiz.pipeline import run_pdf_quiz_pipeline
 from app.tasks.quiz_pdf_tasks import enqueue_or_run_pdf_quiz
@@ -59,27 +46,27 @@ def _is_admin() -> bool:
     return _current_role() == "admin"
 
 
-def _require_diagnostic_admin():
-    return _require_permission(Permissions.CREATE_DIAGNOSTIC)
+def _require_study_pdf_admin():
+    return _require_permission(Permissions.MANAGE_STUDY_PDFS)
 
 
 def _require_assessment_owner(assessment_id: int):
     """Same ownership rule publish_quiz already used: the assessment's
-    creator (or an admin) may edit it; the platform diagnostic requires
+    creator (or an admin) may edit it; a grade's study set requires
     admin regardless of who created it. Returns (error_response_or_None,
     assessment_or_None).
 
     Without this, MANAGE_QUESTION_BANK / CREATE_QUIZ (granted to every
     teacher) was the only gate on the quiz-questions and question-bank
     write routes - any teacher could edit, reorder, or delete questions
-    on ANY other teacher's quiz, or on the platform diagnostic itself.
+    on ANY other teacher's quiz, or on a grade's study set.
     """
     try:
         assessment = assessment_service.get_assessment(assessment_id)
     except LMSNotFoundError as e:
         return json_error(str(e), code="not_found", status=404), None
     if assessment.assessment_type == "diagnostic":
-        denied = _require_diagnostic_admin()
+        denied = _require_study_pdf_admin()
         if denied:
             return denied, None
     elif assessment.created_by != _current_user_id() and _current_role() != "admin":
@@ -756,7 +743,6 @@ def start_quiz_attempt(quiz_id: int):
             student_id=_current_user_id(),
             assessment_id=quiz_id,
             assignment_id=assignment_id,
-            retake=bool(body.get("retake")),
             client_fingerprint=(str(body.get("client_fingerprint") or "")[:128] or None),
         )
         if assignment_id:
@@ -778,19 +764,9 @@ def start_quiz_attempt(quiz_id: int):
         }
         payload.update(exam_security_service.attempt_lock_payload(attempt))
         if already_completed:
-            # Diagnostic retakes aren't allowed, but unlike the quiz path
-            # (which raises an explicit LMSValidationError below), this
-            # returns 200 with the existing completed attempt -- make that
-            # explicit instead of leaving client code to guess from
-            # response shape alone.
-            payload["message"] = "You have already completed this diagnostic."
+            payload["message"] = "Time is up. Your test was submitted automatically."
         assessment = assessment_service.get_assessment(quiz_id)
-        if assessment.assessment_type == "diagnostic":
-            if getattr(attempt, "timed_out", False):
-                return json_success(attempt_service.get_attempt_results(attempt.id))
-            timer = attempt_service.get_attempt_timer_info(attempt.id)
-            payload.update(timer)
-        elif assessment.assessment_type == "quiz" and assessment.time_limit_minutes:
+        if assessment.time_limit_minutes:
             timer = attempt_service.get_attempt_timer_info(attempt.id)
             payload.update(timer)
         return json_success(payload, status=201)
@@ -1077,30 +1053,6 @@ def save_attempt_answer(attempt_id: int):
         return json_error(str(e), code="validation_error")
 
 
-@bp.route("/attempts/<int:attempt_id>/questions/<int:question_id>/clarify", methods=["POST"])
-@login_required
-def clarify_attempt_question(attempt_id: int, question_id: int):
-    """Rephrase one question for a stuck student - never reveals the answer."""
-    if _current_role() != "student":
-        return json_error("Students only", code="forbidden", status=403)
-    from app.services.lms import question_clarify_service
-    from app.utils.llm_gateway import llm_workflow
-
-    try:
-        attempt = attempt_service.get_attempt(attempt_id)
-        if attempt.student_id != _current_user_id():
-            return json_error("Forbidden", code="forbidden", status=403)
-        with llm_workflow(
-            "diagnostic_question_clarify", user_id=_current_user_id(), user_role="student"
-        ):
-            result = question_clarify_service.clarify_question(attempt.assessment_id, question_id)
-        return json_success(result)
-    except LMSNotFoundError as e:
-        return json_error(str(e), code="not_found", status=404)
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-
-
 @bp.route("/attempts/<int:attempt_id>/submit", methods=["POST"])
 @login_required
 def submit_attempt(attempt_id: int):
@@ -1163,508 +1115,120 @@ def my_assignments():
     return json_success(assignment_service.list_assignments_for_student(_current_user_id()))
 
 
-@bp.route("/diagnostics/default", methods=["GET"])
+@bp.route("/admin/study-pdfs", methods=["GET"])
 @login_required
-def default_diagnostic():
-    """Active platform diagnostic for the logged-in student."""
-    if _current_role() != "student":
-        return json_error("Students only", code="forbidden", status=403)
-    diag = get_student_diagnostic_dict(_current_user_id())
-    if not diag:
-        return json_error(
-            "No diagnostic available. Ask your admin to upload the diagnostic assessment.",
-            code="not_found",
-            status=404,
-        )
-    attempt_service.finalize_expired_diagnostic_if_needed(_current_user_id(), diag["id"])
-    onboarding = student_profile_service.get_onboarding_status(_current_user_id())
-    completed_id = onboarding.get("diagnostic_assessment_id")
-    latest = attempt_service.get_latest_submitted_attempt(_current_user_id(), diag["id"])
-    in_progress = attempt_service._find_in_progress_attempt(_current_user_id(), diag["id"])
-    timed_out = bool(latest and getattr(latest, "timed_out", False))
-    diag["diagnostic_completed"] = bool(onboarding.get("diagnostic_completed"))
-    diag["any_diagnostic_completed"] = bool(onboarding.get("diagnostic_completed"))
-    # False = a diagnostic this student has not submitted yet (e.g. a newly published one,
-    # or a replaced one they still owe) even though an earlier one is already completed.
-    diag["attempted_this_diagnostic"] = latest is not None
-    queue = diagnostic_service.student_diagnostic_queue_summary(_current_user_id())
-    diag["queue"] = queue["items"]
-    diag["queue_total"] = queue["total_count"]
-    diag["pending_count"] = queue["pending_count"]
-    diag["queue_message"] = queue["message"]
-    diag["queue_position"] = next(
-        (i["position"] for i in queue["items"] if i["id"] == diag["id"]), 1
-    )
-    diag["diagnostic_timed_out"] = timed_out
-    diag["diagnostic_timeout_message"] = (
-        attempt_service.TIME_OVER_MESSAGE if timed_out else None
-    )
-    if in_progress and not timed_out and (not diag["diagnostic_completed"] or latest is None):
-        diag["in_progress_attempt_id"] = in_progress.id
-        diag["attempt_status"] = "in_progress"
-        if getattr(in_progress, "expires_at", None):
-            from datetime import datetime
-
-            diag["remaining_seconds"] = max(
-                0, int((in_progress.expires_at - datetime.utcnow()).total_seconds())
-            )
-            diag["expires_at"] = in_progress.expires_at.isoformat() + "Z"
-    if latest and latest.max_score:
-        # A timed-out attempt now keeps the score for the answered questions.
-        diag["latest_attempt_id"] = latest.id
-        diag["score"] = latest.score or 0
-        diag["score_percent"] = round(100.0 * (latest.score or 0) / latest.max_score, 1)
-    if timed_out:
-        diag["message"] = attempt_service.TIME_OVER_MESSAGE
-    if diag["diagnostic_completed"] and completed_id:
-        diag["completed_assessment_id"] = completed_id
-    return json_success(diag)
-
-
-@bp.route("/admin/diagnostics", methods=["GET"])
-@login_required
-def admin_list_diagnostics():
-    denied = _require_diagnostic_admin()
+def admin_list_study_pdfs():
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
-    return json_success(list_admin_diagnostics())
+    from app.services.lms import study_pdf_service
+
+    return json_success(study_pdf_service.list_study_sets())
 
 
-@bp.route("/admin/diagnostics/<int:assessment_id>", methods=["DELETE"])
+@bp.route("/admin/study-pdfs", methods=["POST"])
 @login_required
-def admin_remove_diagnostic(assessment_id: int):
-    """Archive a diagnostic so admin can upload a new one."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    try:
-        a = assessment_service.archive_diagnostic(assessment_id)
-        return json_success({"id": a.id, "status": a.status, "title": a.title})
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
+def admin_upload_study_pdfs():
+    """Add study PDFs to a grade.
 
-
-@bp.route("/diagnostics/from-pdf", methods=["POST"])
-@login_required
-def create_diagnostic_from_pdf():
-    """Upload diagnostic Q&A PDF + target content PDF(s) (Learning Chat source). Admin only.
-
-    Returns immediately after accepting the files (202) and processes in a background
-    thread. The client must poll ``/diagnostics/upload-progress/<job_id>`` until
-    ``done`` is true. This avoids browser/nginx closing the long HTTP request
-    (HTTP 499 / "Network error during upload") on large multi-PDF diagnostics.
+    Answers 202 at once and works in a background thread: reading a large PDF takes longer than
+    nginx keeps a request open. The page polls ``/admin/study-pdfs/progress/<job_id>``.
     """
     import threading
     import uuid
 
-    from flask import current_app
-
-    from app.utils.diagnostic_upload_progress import set_progress
-
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
+    from app.services.lms import study_pdf_service
+    from app.services.lms.class_service import normalize_grade
+    from app.utils.diagnostic_upload_progress import set_progress
+    from app.utils.llm_gateway import llm_workflow
 
-    title = request.form.get("title") or "Diagnostic Assessment"
-    grade_level = (
-        request.form.get("grade_level")
-        or request.form.get("gradeLevel")
-        or request.form.get("grade")
-        or ""
-    ).strip()
-    diagnostic_file = request.files.get("diagnostic_file") or request.files.get("file")
-    target_files = request.files.getlist("target_files") or request.files.getlist("target_files[]") or request.files.getlist("target_file")
-    target_file = request.files.get("target_file")
+    grade = normalize_grade((request.form.get("grade_level") or "").strip())
+    if not grade:
+        return json_error("Choose a grade.", code="validation_error")
+    files = [(f.filename.strip(), f.read()) for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return json_error("Choose at least one PDF.", code="validation_error")
 
-    if not diagnostic_file:
-        return json_error("Diagnostic Q&A PDF is required", code="validation_error")
-    if not grade_level:
-        return json_error("Grade level is required", code="validation_error")
+    user_id, role = _current_user_id(), _current_role()
+    job_id = f"study-{uuid.uuid4().hex[:16]}"
+    app_obj = current_app._get_current_object()
+    set_progress(job_id, 1, "Upload received...", stage="queued")
 
-    try:
-        extra_targets = []
-        seen_names = set()
-        for tf in target_files:
-            if not tf or not tf.filename:
-                continue
-            fname = tf.filename.strip()
-            if fname.lower() in seen_names:
-                continue
-            seen_names.add(fname.lower())
-            extra_targets.append({"bytes": tf.read(), "filename": fname})
-        if target_file and target_file.filename:
-            fname = target_file.filename.strip()
-            if fname.lower() not in seen_names:
-                extra_targets.append({"bytes": target_file.read(), "filename": fname})
+    def run():
+        with app_obj.app_context():
+            from app.utils.db import get_session_factory
 
-        if not extra_targets:
-            return json_error("At least one target content PDF is required", code="validation_error")
+            # A reused thread id must not inherit a closed session.
+            get_session_factory().remove()
+            added, errors = [], []
+            for index, (name, data) in enumerate(files):
+                def report(percent, message, base=index):
+                    set_progress(job_id, int((base + percent / 100) / len(files) * 99), message, stage="processing")
 
-        first = extra_targets[0]
-        rest = extra_targets[1:] if len(extra_targets) > 1 else None
-        progress_job_id = (request.form.get("progress_job_id") or "").strip() or (
-            f"diag-{uuid.uuid4().hex[:16]}"
-        )
-        teacher_id = _current_user_id()
-        diagnostic_bytes = diagnostic_file.read()
-        diagnostic_filename = diagnostic_file.filename or "diagnostic.pdf"
-        title_clean = title.strip()
-        app_obj = current_app._get_current_object()
-
-        set_progress(
-            progress_job_id,
-            2,
-            "Upload received — starting processing...",
-            stage="queued",
-        )
-
-        def _run_diagnostic_upload():
-            with app_obj.app_context():
                 try:
-                    # Ensure this worker thread does not inherit a closed
-                    # scoped Session from a prior context on the same thread id.
-                    from app.utils.db import get_session_factory
+                    with llm_workflow("study_pdf_upload", user_id=user_id, user_role=role):
+                        added.append(study_pdf_service.add_study_pdf(grade, user_id, data, name, report)["filename"])
+                except LMSError as exc:
+                    errors.append(str(exc))
+                except Exception as exc:  # noqa: BLE001 - reported to the admin, other files go on
+                    app_obj.logger.exception("Study PDF upload failed job=%s file=%s", job_id, name)
+                    errors.append(f'"{name}" could not be processed: {exc}')
+            set_progress(
+                job_id, 100, f"{len(added)} of {len(files)} PDF(s) added.", stage="complete", done=True,
+                result={"grade_level": grade, "added": added, "errors": errors},
+                error="; ".join(errors) or None,
+            )
 
-                    try:
-                        get_session_factory().remove()
-                    except Exception:
-                        pass
-                    result = upload_diagnostic_bundle(
-                        teacher_id=teacher_id,
-                        title=title_clean,
-                        grade_level=grade_level,
-                        diagnostic_file_bytes=diagnostic_bytes,
-                        diagnostic_filename=diagnostic_filename,
-                        target_file_bytes=first["bytes"],
-                        target_filename=first["filename"],
-                        target_files=rest,
-                        progress_job_id=progress_job_id,
-                    )
-                    set_progress(
-                        progress_job_id,
-                        100,
-                        "Diagnostic generated — review questions, then approve to release to students.",
-                        stage="complete",
-                        done=True,
-                        result=result,
-                    )
-                except LMSValidationError as exc:
-                    set_progress(
-                        progress_job_id,
-                        100,
-                        str(exc),
-                        stage="error",
-                        done=True,
-                        error=str(exc),
-                    )
-                except Exception as exc:
-                    app_obj.logger.exception(
-                        "Background diagnostic upload failed job=%s", progress_job_id
-                    )
-                    set_progress(
-                        progress_job_id,
-                        100,
-                        str(exc) or "Upload processing failed",
-                        stage="error",
-                        done=True,
-                        error=str(exc) or "Upload processing failed",
-                    )
-
-        threading.Thread(
-            target=_run_diagnostic_upload,
-            name=f"diag-upload-{progress_job_id}",
-            daemon=True,
-        ).start()
-
-        return json_success(
-            {
-                "async": True,
-                "progress_job_id": progress_job_id,
-                "status": "processing",
-                "message": "Upload accepted. Poll progress until processing completes.",
-            },
-            status=202,
-        )
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-    except Exception as e:
-        return json_error(str(e), code="upload_error", status=500)
+    threading.Thread(target=run, name=f"study-upload-{job_id}", daemon=True).start()
+    return json_success({"job_id": job_id}, status=202)
 
 
-@bp.route("/diagnostics/upload-progress/<job_id>", methods=["GET"])
+@bp.route("/admin/study-pdfs/progress/<job_id>", methods=["GET"])
 @login_required
-def diagnostic_upload_progress(job_id: str):
-    """Poll real processing progress for admin diagnostic upload."""
-    denied = _require_diagnostic_admin()
+def admin_study_pdf_progress(job_id: str):
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.utils.diagnostic_upload_progress import get_progress
 
-    progress = get_progress(job_id)
-    if not progress:
-        return json_success({"percent": 0, "message": "Waiting to start...", "stage": "pending", "done": False})
-    return json_success(progress)
+    return json_success(get_progress(job_id) or {"percent": 0, "message": "Waiting to start...", "done": False})
 
 
-@bp.route("/diagnostics/<int:assessment_id>/target-pdf", methods=["POST"])
+@bp.route("/admin/study-pdfs/<int:pdf_id>", methods=["DELETE"])
 @login_required
-def upload_diagnostic_target_pdf(assessment_id: int):
-    """Upload additional target content PDF for an existing diagnostic. Admin only."""
-    denied = _require_diagnostic_admin()
+def admin_remove_study_pdf(pdf_id: int):
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
-    target_files = request.files.getlist("target_files") or request.files.getlist("target_files[]") or []
-    single = request.files.get("target_file") or request.files.get("file")
-    if single and single.filename:
-        target_files.append(single)
-    if not target_files:
-        return json_error("At least one target content PDF is required", code="validation_error")
-    try:
-        results = []
-        seen_names = set()
-        for tf in target_files:
-            if not tf or not tf.filename:
-                continue
-            fname = tf.filename.strip()
-            if fname.lower() in seen_names:
-                continue
-            seen_names.add(fname.lower())
-            results.append(
-                upload_target_pdf(
-                    assessment_id,
-                    _current_user_id(),
-                    tf.read(),
-                    fname or "target.pdf",
-                    is_admin=True,
-                )
-            )
-        if not results:
-            return json_error("No valid PDF files were uploaded", code="validation_error")
-        return json_success({"uploaded": results, "target_pdfs": list_diagnostic_target_pdfs(assessment_id, _current_user_id(), is_admin=True)})
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-    except Exception as e:
-        return json_error(str(e), code="upload_error", status=500)
+    from app.services.lms import study_pdf_service
 
-
-@bp.route("/diagnostics/<int:assessment_id>/target-pdf/<int:target_pdf_id>", methods=["DELETE"])
-@login_required
-def delete_diagnostic_target_pdf(assessment_id: int, target_pdf_id: int):
-    """Remove a target content PDF from a diagnostic. Admin only."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
     try:
-        result = remove_target_pdf_entry(assessment_id, _current_user_id(), target_pdf_id, is_admin=True)
-        return json_success(result)
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
+        return json_success(study_pdf_service.remove_study_pdf(pdf_id))
     except LMSNotFoundError as e:
         return json_error(str(e), code="not_found", status=404)
 
 
-@bp.route("/diagnostics/<int:assessment_id>/target-pdfs", methods=["GET"])
+@bp.route("/admin/study-pdfs/<int:pdf_id>/replace", methods=["POST"])
 @login_required
-def list_diagnostic_target_pdfs_route(assessment_id: int):
-    denied = _require_diagnostic_admin()
+def admin_replace_study_pdf(pdf_id: int):
+    """Swap one PDF; students switch only after the new one is processed."""
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
+    from app.services.lms import study_pdf_service
+    from app.utils.llm_gateway import llm_workflow
+
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        return json_error("A replacement PDF is required", code="validation_error")
     try:
-        return json_success(list_diagnostic_target_pdfs(assessment_id, _current_user_id(), is_admin=True))
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-
-
-@bp.route("/diagnostics/<int:assessment_id>/target-topics", methods=["GET"])
-@login_required
-def diagnostic_target_topics(assessment_id: int):
-    """List headings from the target content PDF."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    try:
-        return json_success(list_target_pdf_topics(assessment_id, _current_user_id(), is_admin=True))
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error", status=403)
-
-
-@bp.route("/diagnostics/pdf/<thread_id>/topics", methods=["GET"])
-@login_required
-def diagnostic_pdf_topics(thread_id: str):
-    """List RAG headings from uploaded diagnostic PDF (A-316)."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    try:
-        return json_success(list_pdf_topics(thread_id, _current_user_id()))
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error", status=403)
-
-
-@bp.route("/diagnostics/<int:assessment_id>/generate", methods=["POST"])
-@login_required
-def generate_diagnostic(assessment_id: int):
-    """Generate MCQs from selected PDF topics (A-318)."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    body = request.get_json(silent=True) or {}
-    selections = body.get("topics") or body.get("selections") or []
-    try:
-        result = generate_diagnostic_questions(
-            assessment_id, _current_user_id(), selections, is_admin=True
-        )
-        return json_success(result)
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-    except Exception as e:
-        return json_error(str(e), code="generation_error", status=500)
-
-
-@bp.route("/diagnostics/<int:assessment_id>/status", methods=["GET"])
-@login_required
-def diagnostic_status(assessment_id: int):
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    try:
-        return json_success(get_diagnostic_status(assessment_id, _current_user_id(), is_admin=True))
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error", status=403)
-    except LMSNotFoundError as e:
-        return json_error(str(e), code="not_found", status=404)
-
-
-@bp.route("/diagnostics/<int:assessment_id>/preview", methods=["GET"])
-@login_required
-def diagnostic_preview(assessment_id: int):
-    """Admin preview of generated diagnostic questions (A-319)."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    try:
-        assessment = assessment_service.get_assessment(assessment_id)
-        if assessment.assessment_type != "diagnostic":
-            return json_error("Not a diagnostic assessment", code="validation_error", status=400)
-        data = assessment_service.get_assessment_with_questions(
-            assessment_id, include_answers=True
-        )
-        return json_success(data)
-    except LMSNotFoundError as e:
-        return json_error(str(e), code="not_found", status=404)
-
-
-@bp.route("/diagnostics/<int:assessment_id>/questions/<int:question_id>", methods=["PUT"])
-@login_required
-def update_diagnostic_question(assessment_id: int, question_id: int):
-    """Admin edit of a diagnostic MCQ stem/options before (or after) approve."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    denied, assessment = _require_assessment_owner(assessment_id)
-    if denied:
-        return denied
-    if assessment.assessment_type != "diagnostic":
-        return json_error("Not a diagnostic assessment", code="validation_error", status=400)
-
-    body = request.get_json(silent=True) or {}
-    try:
-        from app.models.lms_models import AssessmentQuestion
-        from app.utils.db import get_db
-
-        db = get_db()
-        link = (
-            db.query(AssessmentQuestion)
-            .filter(
-                AssessmentQuestion.assessment_id == assessment_id,
-                AssessmentQuestion.question_id == question_id,
-            )
-            .first()
-        )
-        if not link:
-            return json_error(
-                "Question is not on this diagnostic", code="not_found", status=404
-            )
-
-        allowed = {
-            "question_text",
-            "question_latex",
-            "options",
-            "correct_option_index",
-            "explanation",
-        }
-        fields = {k: body[k] for k in allowed if k in body}
-        if not fields:
-            return json_error("No editable fields provided", code="validation_error")
-        updated = question_bank_service.update_question(question_id, **fields)
-        return json_success(question_bank_service.question_to_dict(updated))
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-    except LMSNotFoundError as e:
-        return json_error(str(e), code="not_found", status=404)
-
-
-@bp.route("/diagnostics/<int:assessment_id>/publish", methods=["POST"])
-@login_required
-def publish_diagnostic(assessment_id: int):
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    try:
-        assessment = assessment_service.get_assessment(assessment_id)
-        if assessment.assessment_type != "diagnostic":
-            return json_error("Not a diagnostic assessment", code="validation_error", status=400)
-        a = assessment_service.publish_assessment(assessment_id)
-        warnings = []
-        try:
-            import json as _json
-            meta = _json.loads(a.description) if a.description else {}
-            if isinstance(meta, dict) and meta.get("timer_estimation_warning"):
-                warnings.append(meta["timer_estimation_warning"])
-        except (ValueError, TypeError):
-            pass
-        return json_success({
-            "id": a.id,
-            "status": a.status,
-            "title": a.title,
-            "time_limit_minutes": a.time_limit_minutes,
-            "warnings": warnings,
-        })
-    except LMSValidationError as e:
-        return json_error(str(e), code="validation_error")
-    except LMSNotFoundError as e:
-        return json_error(str(e), code="not_found", status=404)
-
-
-@bp.route("/diagnostics/<int:assessment_id>/variants", methods=["GET", "POST"])
-@login_required
-def diagnostic_variants(assessment_id: int):
-    """Admin: view or top up the equivalent-variant pool used for retakes."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    from app.services.lms import diagnostic_variant_service
-
-    try:
-        if request.method == "GET":
-            pool = diagnostic_variant_service.get_variant_pool(assessment_id)
+        with llm_workflow("study_pdf_upload", user_id=_current_user_id(), user_role=_current_role()):
             return json_success(
-                {
-                    "assessment_id": assessment_id,
-                    "per_question": {k: len(v) for k, v in pool.items()},
-                    "total_variants": sum(len(v) for v in pool.values()),
-                }
+                study_pdf_service.replace_study_pdf(pdf_id, _current_user_id(), upload.read(), upload.filename)
             )
-        body = request.get_json(silent=True) or {}
-        from app.utils.llm_gateway import llm_workflow
-
-        with llm_workflow("diagnostic_variant_generation", user_id=_current_user_id(), user_role="admin"):
-            result = diagnostic_variant_service.ensure_variant_pool(
-                assessment_id,
-                target_per_question=int(body.get("target_per_question", 2)),
-                max_generate=int(body.get("max_generate", 6)),
-            )
-        return json_success(result)
     except LMSNotFoundError as e:
         return json_error(str(e), code="not_found", status=404)
     except LMSValidationError as e:
@@ -1700,9 +1264,9 @@ def quizzes():
     if denied:
         return denied
     body = request.get_json(silent=True) or {}
-    if body.get("assessment_type") == "diagnostic":
+    if body.get("assessment_type", "quiz") != "quiz":
         return json_error(
-            "Diagnostics are platform-wide and created by admin. Teachers create quizzes only.",
+            "Only quizzes can be created.",
             code="validation_error",
         )
     try:
@@ -1802,11 +1366,7 @@ def get_or_update_quiz(quiz_id: int):
         role = _current_role()
         uid = _current_user_id()
         if role == "student":
-            if assessment.assessment_type == "diagnostic":
-                allowed = [a.id for a in diagnostic_service.get_student_diagnostic_queue(uid)]
-                if quiz_id not in allowed:
-                    return json_error("Forbidden", code="forbidden", status=403)
-            elif assessment.assessment_type == "quiz":
+            if assessment.assessment_type == "quiz":
                 if not assignment_service.student_is_assigned_quiz(uid, quiz_id):
                     if assignment_service.student_has_scheduled_quiz(uid, quiz_id):
                         return json_error(
@@ -1822,7 +1382,7 @@ def get_or_update_quiz(quiz_id: int):
             else:
                 return json_error("Forbidden", code="forbidden", status=403)
         elif role == "teacher":
-            if assessment.created_by != uid and assessment.assessment_type != "diagnostic":
+            if assessment.created_by != uid:
                 return json_error("Forbidden", code="forbidden", status=403)
         include_answers = role == "teacher" and has_permission(
             role, Permissions.CREATE_QUIZ
@@ -1860,7 +1420,7 @@ def publish_quiz(quiz_id: int):
     try:
         assessment = assessment_service.get_assessment(quiz_id)
         if assessment.assessment_type == "diagnostic":
-            admin_denied = _require_diagnostic_admin()
+            admin_denied = _require_study_pdf_admin()
             if admin_denied:
                 return admin_denied
         elif assessment.created_by != _current_user_id() and _current_role() != "admin":
@@ -2556,7 +2116,7 @@ def practice_hint(session_id: int):
 @bp.route("/deficiency/sessions", methods=["POST"])
 @login_required
 def start_deficiency_chat():
-    """Start post-diagnostic learning chat (weak-area questions one-by-one)."""
+    """Start the learning chat (weak-area questions one-by-one)."""
     if _current_role() != "student":
         return json_error("Students only", code="forbidden", status=403)
     try:
@@ -2955,7 +2515,7 @@ def ai_guided_practice_history():
 @login_required
 def ai_guided_practice_admin_status():
     """AI Guided Practice processing state per Target PDF thread (admin panel)."""
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import ai_guided_practice_service
@@ -2967,7 +2527,7 @@ def ai_guided_practice_admin_status():
 @bp.route("/ai-guided-practice/admin/versions/<int:version_id>/reprocess", methods=["POST"])
 @login_required
 def ai_guided_practice_admin_reprocess(version_id: int):
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import ai_guided_practice_service
@@ -2975,31 +2535,6 @@ def ai_guided_practice_admin_reprocess(version_id: int):
 
     with llm_workflow("ai_guided_practice_topic_extraction", user_id=_current_user_id(), user_role="admin"):
         return json_success(ai_guided_practice_service.reprocess_version(version_id))
-
-
-@bp.route("/diagnostics/<int:assessment_id>/target-pdf/<int:target_pdf_id>/replace", methods=["POST"])
-@login_required
-def replace_diagnostic_target_pdf(assessment_id: int, target_pdf_id: int):
-    """Replace one Target PDF; students switch only after the new one is processed. Admin only."""
-    denied = _require_diagnostic_admin()
-    if denied:
-        return denied
-    from app.services.lms.diagnostic_pdf_service import replace_target_pdf
-    from app.utils.llm_gateway import llm_workflow
-
-    upload = request.files.get("target_file") or request.files.get("file")
-    if not upload or not upload.filename:
-        return json_error("A replacement PDF is required", code="validation_error")
-    with llm_workflow("ai_guided_practice_topic_extraction", user_id=_current_user_id(), user_role="admin"):
-        result = replace_target_pdf(
-            assessment_id,
-            _current_user_id(),
-            target_pdf_id,
-            upload.read(),
-            upload.filename.strip() or "target.pdf",
-            is_admin=True,
-        )
-    return json_success(result)
 
 
 @bp.route("/classes/<int:class_id>/analytics/subtopics", methods=["GET"])
@@ -3023,7 +2558,7 @@ def class_subtopic_analytics(class_id: int):
 @bp.route("/target-bank/import", methods=["POST"])
 @login_required
 def target_bank_import():
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3042,7 +2577,7 @@ def target_bank_import():
 @bp.route("/target-bank/documents", methods=["GET"])
 @login_required
 def target_bank_documents():
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3053,7 +2588,7 @@ def target_bank_documents():
 @bp.route("/target-bank/documents/<int:document_id>/items", methods=["GET"])
 @login_required
 def target_bank_items(document_id: int):
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3071,7 +2606,7 @@ def target_bank_items(document_id: int):
 @bp.route("/target-bank/documents/<int:document_id>/pages/<int:page>.png", methods=["GET"])
 @login_required
 def target_bank_page_preview(document_id: int, page: int):
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3090,7 +2625,7 @@ def target_bank_page_preview(document_id: int, page: int):
 @bp.route("/target-bank/items/approve", methods=["POST"])
 @login_required
 def target_bank_approve():
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3109,7 +2644,7 @@ def target_bank_approve():
 @bp.route("/target-bank/items/reject", methods=["POST"])
 @login_required
 def target_bank_reject():
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3124,7 +2659,7 @@ def target_bank_reject():
 @bp.route("/target-bank/items/<int:item_id>", methods=["PATCH"])
 @login_required
 def target_bank_correct(item_id: int):
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3138,7 +2673,7 @@ def target_bank_correct(item_id: int):
 @login_required
 def target_bank_ai_edit(item_id: int):
     """Admin describes the fix in plain language; LLM rewrites the MCQ (math keyboard optional)."""
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import target_bank_service
@@ -3168,7 +2703,7 @@ def target_bank_ai_edit(item_id: int):
 @bp.route("/taxonomy", methods=["GET"])
 @login_required
 def taxonomy_tree():
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import taxonomy_service
@@ -3179,7 +2714,7 @@ def taxonomy_tree():
 @bp.route("/taxonomy/subtopics/<int:subtopic_id>/merge", methods=["POST"])
 @login_required
 def taxonomy_merge(subtopic_id: int):
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.services.lms import taxonomy_service
@@ -3195,7 +2730,7 @@ def taxonomy_merge(subtopic_id: int):
 @bp.route("/target-bank/coverage-gaps", methods=["GET"])
 @login_required
 def target_bank_coverage_gaps():
-    denied = _require_diagnostic_admin()
+    denied = _require_study_pdf_admin()
     if denied:
         return denied
     from app.models.lms_models import StudentSubtopicScore

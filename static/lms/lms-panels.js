@@ -100,17 +100,7 @@
     }
   }
 
-  function lmsBlockUntilDiagnostic() {
-    if (typeof window.lmsStudentNeedsDiagnostic === 'function' && window.lmsStudentNeedsDiagnostic()) {
-      if (typeof lmsShowToast === 'function') lmsShowToast('Complete your diagnostic assessment first.', 'error');
-      if (typeof openLmsDiagnostic === 'function') openLmsDiagnostic();
-      return true;
-    }
-    return false;
-  }
-
   window.openLmsTutorPanel = function (role) {
-    if (lmsBlockUntilDiagnostic()) return;
     tutorRole = role || 'student';
     document.getElementById('lmsTutorModalTitle').textContent = 'AI Tutor';
     tutorHistory = [];
@@ -291,7 +281,7 @@
         }).join('');
         content.innerHTML =
           '<div class="lms-analytics-progress">' +
-          '<p class="lms-analytics-progress-lead">Compare diagnostic and quiz scores for one student, topic by topic.</p>' +
+          '<p class="lms-analytics-progress-lead">Compare quiz scores for one student, topic by topic.</p>' +
           '<div class="lms-analytics-filters">' +
           '<div class="lms-field">' +
           '<label class="lms-label" for="lmsTopicProgressStudentSelect">Student</label>' +
@@ -305,12 +295,9 @@
           '<div class="lms-analytics-chart-card">' +
           '<div class="lms-analytics-chart-head">' +
           '<h3 class="lms-analytics-chart-title" id="lmsTopicProgressChartTitle">Topic progress</h3>' +
-          '<div class="lms-analytics-legend">' +
-          '<span class="lms-analytics-legend-item"><span class="lms-analytics-legend-swatch is-diagnostic"></span>Diagnostic</span>' +
-          '<span class="lms-analytics-legend-item"><span class="lms-analytics-legend-swatch is-quiz"></span>Quiz</span>' +
-          '</div></div>' +
+          '</div>' +
           '<div class="lms-analytics-chart-wrap"><canvas id="lmsTopicProgressChart"></canvas></div>' +
-          '<p id="lmsTopicProgressEmpty" class="lms-path-empty hidden">No diagnostic or quiz data for this student yet.</p>' +
+          '<p id="lmsTopicProgressEmpty" class="lms-path-empty hidden">No quiz data for this student yet.</p>' +
           '</div></div>';
         loadLmsTeacherTopicProgress();
       } else if (tab === 'quizzes') {
@@ -434,7 +421,7 @@
     updateLmsTopicProgressStats(null);
     if (emptyMsg) {
       emptyMsg.classList.add('hidden');
-      emptyMsg.textContent = 'No diagnostic or quiz data for this student yet.';
+      emptyMsg.textContent = 'No quiz data for this student yet.';
     }
     if (_lmsTeacherTopicProgressChart) {
       _lmsTeacherTopicProgressChart.destroy();
@@ -494,7 +481,7 @@
       return s.score_percent != null ? Number(s.score_percent) : 0;
     });
     var colors = topic.series.map(function (s) {
-      return s.assessment_type === 'diagnostic' ? '#7c3aed' : '#0ea5e9';
+      return '#0ea5e9';
     });
     var barCount = Math.max(data.length, 1);
     var categoryPct = barCount <= 2 ? 0.45 : (barCount <= 4 ? 0.55 : 0.65);
@@ -605,9 +592,6 @@
                 var point = topic.series[ctx.dataIndex];
                 if (!point) return '';
                 var lines = [];
-                if (point.assessment_type) {
-                  lines.push(point.assessment_type === 'diagnostic' ? 'Diagnostic' : 'Quiz');
-                }
                 if (point.correct != null && point.total != null) {
                   lines.push(point.correct + '/' + point.total + ' correct');
                 }
@@ -635,7 +619,6 @@
   });
 
   window.openLmsPracticePanel = async function (domainTopicId, subtopicId) {
-    if (lmsBlockUntilDiagnostic()) return;
     practiceScope = { domain_topic_id: domainTopicId || null, subtopic_id: subtopicId || null };
     lmsOpenModal('lmsPracticeModal');
     await loadNextPracticeQuestion();
@@ -738,16 +721,13 @@
       var items = await lmsApi('/api/lms/students/me/attempts');
       if (!items.length) { el.innerHTML = '<p class="lms-path-empty">No attempts yet.</p>'; return; }
       el.innerHTML = '<ul class="lms-card-list">' + items.map(function (a) {
-        var isDiag = a.assessment_type === 'diagnostic';
-        var clickable = a.status === 'submitted' || (a.status === 'in_progress' && isDiag);
+        var clickable = a.status === 'submitted';
         var style = 'padding:10px;margin-bottom:6px;' + (clickable ? 'cursor:pointer;' : '');
         var onclick = '';
         if (a.status === 'submitted') {
           onclick = ' onclick="viewLmsAttemptResult(' + a.attempt_id + ')"';
-        } else if (a.status === 'in_progress' && isDiag) {
-          onclick = ' onclick="resumeLmsDiagnostic(' + a.assessment_id + ')"';
         }
-        var label = a.title || (isDiag ? 'Diagnostic Assessment' : 'Quiz #' + a.assessment_id);
+        var label = a.title || 'Quiz #' + a.assessment_id;
         var statusLabel;
         if (a.status === 'submitted' && a.score != null && a.max_score != null) {
           var pct = a.score_percent != null ? a.score_percent : Math.round(1000 * a.score / a.max_score) / 10;
@@ -788,7 +768,7 @@
       }
       if (typeof lmsFormatTopicBreakdownHtml === 'function') {
         html += lmsFormatTopicBreakdownHtml(r, {
-          title: r.assessment_type === 'diagnostic' ? 'Results by topic' : 'Topic-wise performance'
+          title: 'Topic-wise performance'
         });
       }
       function topicChip(t, cls) {

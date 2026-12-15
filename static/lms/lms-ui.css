@@ -512,7 +512,6 @@
   border-radius: 3px;
   flex-shrink: 0;
 }
-.lms-analytics-legend-swatch.is-diagnostic { background: #7c3aed; }
 .lms-analytics-legend-swatch.is-quiz { background: #0ea5e9; }
 .lms-analytics-chart-wrap {
   position: relative;

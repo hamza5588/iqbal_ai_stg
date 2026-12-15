@@ -1168,6 +1168,32 @@ def pull_blanks_out_of_math(text: Optional[str]) -> str:
     return _MATH_SPAN_RE.sub(fix, s)
 
 
+_EXTRACTED_BLANK_RE = re.compile(r"\\underline\s*\{(?:\\q?quad|\\[ ,;:]|~|\s)*\}|(?:\\_|_){3,}")
+
+
+def tidy_extracted_blanks(text: Optional[str]) -> str:
+    """Write answer blanks as plain ``_________`` and keep the ``$`` signs around them paired.
+
+    The page reader returns a blank inside the math, sometimes with only one of its two ``$``
+    ("$(2i)(-3i) = ____", "... is \\underline{\\quad}$"), which would break the whole stem."""
+    text = text or ""
+    parts = _EXTRACTED_BLANK_RE.split(text)
+    if len(parts) == 1:
+        return text
+    if "\\(" in text or "\\[" in text:  # always paired; pull_blanks_out_of_math handles these
+        return _EXTRACTED_BLANK_RE.sub("_________", text)
+    out, in_math = [], False
+    for part in parts:
+        body = ("$" if in_math else "") + part.strip()
+        in_math = len(re.findall(r"(?<!\\)\$", body)) % 2 == 1
+        if in_math and body.endswith("$"):
+            body, in_math = body[:-1].rstrip(), False  # a closing $ with nothing left to close
+        elif in_math:
+            body += "$"
+        out.append(re.sub(r"(?<!\\)\$\s*\$", "", body).strip())
+    return re.sub(r"\s+([,.;?])", r"\1", " _________ ".join(out)).strip()
+
+
 def wrap_for_mathjax(text: Optional[str], inline: bool = True) -> str:
     return pull_blanks_out_of_math(_wrap_for_mathjax(text, inline))
 

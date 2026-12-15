@@ -44,6 +44,13 @@ def test_unmarked_tests_need_no_setup(school):
     assert build_report(school, {"start": "2026-11-01", "end": "2026-11-09"})["files"] == []
 
 
+def test_first_quiz_is_the_baseline_without_diagnostics(school):
+    add_test(school, 2, datetime(2026, 11, 1, 7), title="First quiz")
+    add_test(school, 2, datetime(2026, 11, 5, 7), title="Second quiz")
+    assert types(live_analytics(school)) == {"First quiz": "Baseline", "Second quiz": "FollowUp"}
+    assert types(live_analytics(school, "2026-11-05", "2026-11-05")) == {"Second quiz": "FollowUp"}
+
+
 def test_admin_marking_wins_over_the_automatic_type(school):
     add_test(school, 2, datetime(2026, 11, 1, 7), "diagnostic", title="Diagnostic")
     quiz = add_test(school, 2, datetime(2026, 11, 5, 7), title="Marked quiz")
