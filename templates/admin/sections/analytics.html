@@ -1,12 +1,12 @@
 {% from 'admin/partials/page_head.html' import page_head %}
-{# The same Analytics upload dashboard the login page links to (static/dashboard/iqbalai-teacher-analytics.html),
-   shown inside the Admin Console. It runs in the browser on the files you upload. The frame loads on first open
+{# The Analytics dashboard (static/dashboard/iqbalai-teacher-analytics.html) inside the Admin Console. With ?live=1 it
+   reads results from /admin/analytics/data for the chosen dates, no file upload. The frame loads on first open
    (adLoadAnalytics in admin-dashboard.js) so the console does not fetch it for every visit. #}
 <div id="analytics-section" class="section hidden">
-    {{ page_head('Analytics', 'Upload result files to see scores, progress and usage.', icon='fa-chart-pie') }}
+    {{ page_head('Analytics', 'Scores, progress and learning time for any dates, straight from IqbalAI.', icon='fa-chart-pie') }}
     <div class="ad-card ad-card-flush">
         <iframe id="adAnalyticsFrame" title="Analytics dashboard"
-                data-src="{{ url_for('static', filename='dashboard/iqbalai-teacher-analytics.html') }}?v=me1212"
+                data-src="{{ url_for('static', filename='dashboard/iqbalai-teacher-analytics.html') }}?live=1&v=me1214"
                 style="display:block;width:100%;height:calc(100vh - 190px);min-height:640px;border:0;"></iframe>
     </div>
 </div>

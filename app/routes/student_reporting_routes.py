@@ -1,8 +1,11 @@
-"""Admin-only student performance report APIs."""
+"""Admin-only student performance report and Analytics APIs."""
+
+import gzip
 
 from flask import Blueprint, jsonify, request, send_file, session
 
 from app.rbac.decorators import admin_section_required
+from app.services.live_analytics_service import live_analytics
 from app.services.student_reporting_service import (
     build_report,
     classify_assessment,
@@ -122,3 +125,20 @@ def report_export():
         return send_file(stream, as_attachment=True, download_name=filename, mimetype=mimetype, max_age=0)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
+
+
+@bp.get("/analytics/data")
+@admin_section_required("analytics")
+def analytics_data():
+    """Everything the Analytics page shows, straight from the database (no file upload)."""
+    try:
+        payload = live_analytics(get_db(), request.args.get("start"), request.args.get("end"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    response = jsonify(success=True, **payload)
+    # A whole year of answers is several MB of text that shrinks about ten times.
+    if "gzip" in request.headers.get("Accept-Encoding", "").lower() and len(response.get_data()) > 10_000:
+        response.set_data(gzip.compress(response.get_data(), 5))
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Vary"] = "Accept-Encoding"
+    return response

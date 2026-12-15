@@ -68,7 +68,10 @@ function adSetUserRole(role) {
 // Analytics: load the dashboard frame the first time the section opens.
 function adLoadAnalytics() {
     const frame = document.getElementById('adAnalyticsFrame');
-    if (frame && !frame.getAttribute('src')) frame.setAttribute('src', frame.dataset.src);
+    if (!frame) return;
+    if (!frame.getAttribute('src')) frame.setAttribute('src', frame.dataset.src);
+    // opened again: show the newest results
+    else if (typeof frame.contentWindow.liveRefresh === 'function') frame.contentWindow.liveRefresh();
 }
 
 // Section navigation

@@ -8,6 +8,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
@@ -16,7 +17,7 @@ import zipfile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, or_
 
 from app.models.database_models import SystemSettings, TutorDailyUsage, User
 from app.models.lms_models import (
@@ -102,7 +103,7 @@ def _local_day(value: datetime) -> date:
     return value.replace(tzinfo=timezone.utc).astimezone(REPORT_ZONE).date()
 
 
-def _utc_bounds(start_value, end_value) -> tuple[date, date, datetime, datetime]:
+def _utc_bounds(start_value, end_value, max_days: int | None = 366) -> tuple[date, date, datetime, datetime]:
     try:
         start_day = date.fromisoformat(str(start_value))
         end_day = date.fromisoformat(str(end_value or start_value))
@@ -110,7 +111,7 @@ def _utc_bounds(start_value, end_value) -> tuple[date, date, datetime, datetime]
         raise ValueError("Use valid report dates in YYYY-MM-DD format.")
     if end_day < start_day:
         raise ValueError("End date cannot be before start date.")
-    if (end_day - start_day).days > 366:
+    if max_days is not None and (end_day - start_day).days > max_days:
         raise ValueError("A report range cannot exceed 367 days.")
     start_local = datetime.combine(start_day, time.min, tzinfo=REPORT_ZONE)
     end_local = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=REPORT_ZONE)
@@ -343,9 +344,61 @@ def _learning_since_previous(
     return chat_hms, practice_hms, total_minutes, days_learned, "; ".join(detail_parts) if detail_parts else None
 
 
-def build_report(db, filters) -> dict:
+def _automatic_test_types(db, rows) -> dict[tuple[int, int], str]:
+    """(student_id, assessment_id) -> Baseline / FollowUp for the live Analytics page.
+
+    What the admin marked always wins. An unmarked quiz is a FollowUp; an unmarked diagnostic is
+    the student's Baseline when it is the first one they ever submitted, otherwise a FollowUp.
+    The first one is looked up in all their attempts, so it does not depend on the chosen dates.
+    """
+    marked = {row[3].assessment_id: row[3].test_type for row in rows if row[3] is not None}
+    student_ids = {row[2].id for row in rows}
+    cohort_baselines = {
+        row.assessment_id for row in db.query(AssessmentReportClassification).filter_by(
+            cohort_key="default", test_type="Baseline"
+        )
+    }
+    cohort_marked = {
+        row.assessment_id for row in db.query(AssessmentReportClassification).filter_by(cohort_key="default")
+    }
+    baseline_of: dict[int, int] = {}
+    has_marked_baseline = set()
+    taken = db.query(AssessmentAttempt.student_id, AssessmentAttempt.assessment_id).join(
+        Assessment, Assessment.id == AssessmentAttempt.assessment_id
+    ).filter(
+        AssessmentAttempt.student_id.in_(student_ids or {-1}),
+        AssessmentAttempt.status == "submitted",
+        AssessmentAttempt.submitted_at.isnot(None),
+        or_(Assessment.assessment_type == "diagnostic", Assessment.id.in_(cohort_baselines or {-1})),
+    ).order_by(AssessmentAttempt.submitted_at, AssessmentAttempt.id)
+    for student_id, assessment_id in taken:
+        if assessment_id in cohort_baselines:
+            has_marked_baseline.add(student_id)
+        elif assessment_id not in cohort_marked:
+            baseline_of.setdefault(student_id, assessment_id)
+    result = {}
+    for _, assessment, student, _ in rows:
+        automatic = (
+            "Baseline"
+            if student.id not in has_marked_baseline and baseline_of.get(student.id) == assessment.id
+            else "FollowUp"
+        )
+        result[(student.id, assessment.id)] = marked.get(assessment.id) or automatic
+    return result
+
+
+def build_report(db, filters, *, live_analytics: bool = False) -> dict:
+    """Results of the submitted attempts in a date window.
+
+    ``live_analytics`` is the Analytics page reading the database directly. It differs from the
+    Excel report in three ways: unmarked tests are typed automatically, a test counts on the day it
+    was taken whenever it was created, and the per-quiz learning time is skipped (the page gets
+    learning time per day instead).
+    """
     cohort = normalize_cohort(filters.get("cohort"))
-    start_day, end_day, start_utc, end_utc = _utc_bounds(filters.get("start"), filters.get("end"))
+    start_day, end_day, start_utc, end_utc = _utc_bounds(
+        filters.get("start"), filters.get("end"), None if live_analytics else 366
+    )
     type_scope = str(filters.get("test_type") or "all").strip().lower().replace("-", "")
     if type_scope not in {"all", "baseline", "followup"}:
         raise ValueError("Invalid test type selection.")
@@ -377,7 +430,7 @@ def build_report(db, filters) -> dict:
         User.role == "student",
     )
     all_assessments = assessment_id is None and assessment_title is None
-    if all_assessments:
+    if all_assessments and not live_analytics:
         query = query.filter(
             Assessment.created_at >= start_utc,
             Assessment.created_at < end_utc,
@@ -390,6 +443,12 @@ def build_report(db, filters) -> dict:
         query = query.filter(User.id.in_(student_ids))
     raw_candidates = query.order_by(AssessmentAttempt.submitted_at.desc(), AssessmentAttempt.id.desc()).all()
     unclassified_count = sum(classification is None for _, _, _, classification in raw_candidates)
+    if live_analytics:
+        types = _automatic_test_types(db, raw_candidates)
+        raw_candidates = [
+            (attempt, assessment, student, SimpleNamespace(test_type=types[(student.id, assessment.id)]))
+            for attempt, assessment, student, _ in raw_candidates
+        ]
     candidates = [
         row for row in raw_candidates
         if row[3] is not None and (
@@ -437,7 +496,7 @@ def build_report(db, filters) -> dict:
     warnings = set()
     if not raw_candidates:
         warnings.add("No submitted assessment attempts were found for the selected Pakistan-time date and filters.")
-    if unclassified_count:
+    if unclassified_count and not live_analytics:
         warnings.add(
             f"{unclassified_count} submitted attempt(s) were excluded because their assessment is not configured as Baseline or FollowUp."
         )
@@ -500,7 +559,7 @@ def build_report(db, filters) -> dict:
         previous_day = earlier[-1] if earlier else None
         activity_key = (student.id, previous_day, submitted_day)
         if activity_key not in activity_cache:
-            activity_cache[activity_key] = time_tracking_service.activity_times_for_window(
+            activity_cache[activity_key] = {} if live_analytics else time_tracking_service.activity_times_for_window(
                 db, [student.id], previous_day, submitted_day
             ).get(student.id) or {
                 "learning_chat_seconds": 0,
