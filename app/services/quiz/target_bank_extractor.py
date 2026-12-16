@@ -5,8 +5,9 @@ No LLM rewrites anything here. Digital PDFs are read from their character spans:
 * PyMuPDF spans carry a superscript flag, so ``(a + b)²`` stays ``(a + b)²``
   instead of the flattened ``(a + b)2`` that plain text extraction produces.
 * Layout the text stream cannot represent - stacked fractions, radical indices,
-  drawn fraction bars / vinculums - is detected from geometry and drawings and the
-  question is marked for admin review instead of guessing.
+  drawn fraction bars / vinculums - is detected from geometry and drawings and
+  rebuilt from the printed positions (``math_layout``). A layout that does not fit
+  completely is marked for admin review instead of guessing.
 * The answer-key table (with its own Domain/Topic columns) is read with pdfplumber,
   an independent engine, so inline labels and the key cross-check each other.
 
@@ -25,7 +26,9 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-EXTRACTOR_VERSION = "native_spans_v1"
+from app.services.quiz import math_layout
+
+EXTRACTOR_VERSION = "native_spans_v2"
 
 _Q_START = re.compile(r"^\s*Q\s*(\d{1,4})\s*[.)]\s*(.*)$")
 _OPT_START = re.compile(r"^\s*([A-Da-d])\s*[.)]\s*(.*)$")
@@ -59,6 +62,7 @@ class Line:
     page: int
     bbox: Tuple[float, float, float, float]
     spans: List[Span]
+    glyphs: List[math_layout.Glyph] = field(default_factory=list)
 
     @property
     def raw(self) -> str:
@@ -80,6 +84,11 @@ class ExtractedMCQ:
     sup_runs: int = 0
     sup_chars_native: int = 0
     sub_chars_native: int = 0
+    # Positioned characters of the stem and of each option, and of the whole question.
+    part_glyphs: List[list] = field(default_factory=lambda: [[]])
+    all_glyphs: List[math_layout.Glyph] = field(default_factory=list)
+    bars: List[math_layout.Bar] = field(default_factory=list)
+    rebuilt_flags: List[str] = field(default_factory=list)  # layout issues solved from positions
 
 
 @dataclass
@@ -198,6 +207,11 @@ def _clean(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _page_y(page: int, y: float) -> float:
+    """One continuous vertical axis, so a question may run over a page break."""
+    return page * 10000 + y
+
+
 def _read_lines(doc) -> Tuple[List[Line], Dict[int, list]]:
     lines: List[Line] = []
     hbars: Dict[int, list] = {}
@@ -216,17 +230,23 @@ def _read_lines(doc) -> Tuple[List[Line], Dict[int, list]]:
                     if r.height < 1.5 and 2.0 < r.width < width * 0.45:
                         bars.append((r.x0, (r.y0 + r.y1) / 2, r.x1))
         hbars[pno + 1] = bars
-        data = page.get_text("dict", sort=False)
+        data = page.get_text("rawdict", sort=False)
         for block in data.get("blocks", []):
             for ln in block.get("lines", []):
-                spans_raw = [s for s in ln.get("spans", []) if s.get("text")]
+                for s in ln.get("spans", []):
+                    s["text"] = "".join(c["c"] for c in s.get("chars", []))
+                spans_raw = [s for s in ln.get("spans", []) if s["text"]]
                 if not spans_raw:
                     continue
                 spans = [
                     Span(text=normalize_glyphs(s["text"]), kind=kind, bbox=tuple(s["bbox"]))
                     for s, kind in zip(spans_raw, classify_spans(spans_raw))
                 ]
-                lines.append(Line(page=pno + 1, bbox=tuple(ln["bbox"]), spans=spans))
+                glyphs = [
+                    math_layout.Glyph(c["c"], c["bbox"][0], c["bbox"][2], _page_y(pno + 1, c["origin"][1]), s["size"])
+                    for s in spans_raw for c in s["chars"]
+                ]
+                lines.append(Line(page=pno + 1, bbox=tuple(ln["bbox"]), spans=spans, glyphs=glyphs))
     return lines, hbars
 
 
@@ -308,6 +328,71 @@ def _bar_inside(bars, page: int, region) -> bool:
     return False
 
 
+_LAYOUT_FLAGS = {"stacked_math_layout", "drawn_math_rule", "nested_script"}
+
+
+def _rebuild_printed_math(q: ExtractedMCQ) -> None:
+    """Replace flattened maths by the printed layout; on any doubt keep text and flags."""
+    unfaithful = any("^(" in t or "_(" in t for t in [q.stem] + q.options)
+    if not (unfaithful or _LAYOUT_FLAGS & set(q.flags)):
+        return
+    try:
+        texts = math_layout.rebuild_parts(q.part_glyphs, q.bars)
+    except math_layout.LayoutError:
+        return
+    if len(texts) != 1 + len(q.options) or not all(texts):
+        return
+    q.stem, q.options = texts[0], texts[1:]
+    q.rebuilt_flags = [f for f in q.flags if f in _LAYOUT_FLAGS] or ["nested_script"]
+    q.flags = [f for f in q.flags if f not in _LAYOUT_FLAGS]
+    if math_layout.doubtful_exponent(texts):
+        q.flags.append("nested_script")
+
+
+def second_engine_layout(pdf_bytes: bytes, q: ExtractedMCQ, _cache: Optional[dict] = None) -> Optional[str]:
+    """None when pdfplumber reads the same maths; otherwise what is different.
+
+    Characters, their positions and the drawn rules all come from pdfplumber here.
+    PyMuPDF only says which characters belong to which option, and every other
+    character printed inside the question has to be accounted for as well.
+    """
+    import pdfplumber
+
+    cache = _cache if _cache is not None else {}
+    if cache.get("pdf") is None:
+        cache["pdf"] = pdfplumber.open(io.BytesIO(pdf_bytes))
+    chars, bars = [], []
+    for reg in q.regions:
+        page = cache["pdf"].pages[reg["page"] - 1]
+        x0, y0, x1, y1 = reg["bbox"]
+        for c in page.chars:
+            g = math_layout.Glyph(c["text"], c["x0"], c["x1"],
+                                  _page_y(reg["page"], float(page.height) - c["matrix"][5]), c["size"])
+            if x0 - 1 <= g.xc <= x1 + 1 and y0 <= g.yc - _page_y(reg["page"], 0) <= y1:
+                chars.append(g)
+        for r in list(page.rects) + list(page.lines):
+            y = (r["top"] + r["bottom"]) / 2
+            if (r["bottom"] - r["top"] < 1.5 and 2.0 < r["x1"] - r["x0"] < float(page.width) * 0.45
+                    and y0 - 4 <= y <= y1 + 1 and r["x0"] >= x0 - 2 and r["x1"] <= x1 + 40):
+                bars.append((r["x0"], _page_y(reg["page"], y), r["x1"]))
+
+    def same(a, b) -> bool:
+        return abs(a.x0 - b.x0) < 1 and abs(a.y - b.y) < 1
+
+    missed = [c.ch for c in chars if c.ch.strip() and not any(same(c, g) for g in q.all_glyphs)]
+    if missed:
+        return "characters printed in the question were not read: " + "".join(missed)[:60]
+    parts = [[c for c in chars if any(same(c, g) for g in part)] for part in q.part_glyphs]
+    try:
+        texts = math_layout.rebuild_parts(parts, sorted(set(bars)))
+    except math_layout.LayoutError as exc:
+        return f"second engine: {exc}"
+    for mine, other in zip([q.stem] + q.options, texts):
+        if re.sub(r"\s", "", mine) != re.sub(r"\s", "", other):
+            return f"{mine!r} vs {other!r}"
+    return None
+
+
 def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Optional[int]) -> List[ExtractedMCQ]:
     questions: List[ExtractedMCQ] = []
     cur: Optional[ExtractedMCQ] = None
@@ -324,12 +409,27 @@ def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Option
     for ln in lines:
         page_bottom[ln.page] = max(page_bottom.get(ln.page, 0.0), ln.bbox[3])
 
+    # A header sits above the first question/option line of its page. A line beside or
+    # below it is content: the rest of "Q6. 2⁰ = ____" was once dropped as a header
+    # because another page happened to start with the same shape.
+    # The same goes for the lower half of a fraction beside the last option of a page.
+    first_content: Dict[int, float] = {}
+    starts: Dict[int, List[Tuple[float, float]]] = {}
+    for ln in lines:
+        raw = ln.raw.strip()
+        if _Q_START.match(raw) or _OPT_START.match(raw) or raw.lower().startswith("domain"):
+            first_content[ln.page] = min(first_content.get(ln.page, 1e9), ln.bbox[1])
+            starts.setdefault(ln.page, []).append((ln.bbox[1], ln.bbox[3]))
+
     def in_margin(ln: Line) -> bool:
         raw = ln.raw.strip()
         # Question, option and Domain/Topic lines are content even at a page edge.
         if _Q_START.match(raw) or _OPT_START.match(raw) or raw.lower().startswith("domain"):
             return False
-        return ln.bbox[1] < 75 or ln.bbox[1] > page_bottom.get(ln.page, 1e9) - 40
+        if any(min(ln.bbox[3], y1) - max(ln.bbox[1], y0) > 2 for y0, y1 in starts.get(ln.page, [])):
+            return False  # printed beside a question or option
+        at_top = ln.bbox[1] < 75 and (ln.bbox[1] + ln.bbox[3]) / 2 < first_content.get(ln.page, 1e9)
+        return at_top or ln.bbox[1] > page_bottom.get(ln.page, 1e9) - 40
 
     def margin_key(ln: Line) -> str:
         return re.sub(r"\d+", "#", re.sub(r"\s+", " ", ln.raw.strip()))
@@ -363,7 +463,19 @@ def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Option
             cur.flags.append("nested_script")
         cur_part = []
 
+    def add_glyphs(ln: Line, prefix: str = ""):
+        """Positioned characters of this line go to the part being read, minus "Q1." / "A."."""
+        skip = len(re.sub(r"\s", "", prefix))
+        rest = []
+        for g in ln.glyphs:
+            if skip and g.ch.strip():
+                skip -= 1
+            elif not skip:
+                rest.append(g)
+        cur.part_glyphs[-1].extend(rest)
+
     def add_region(ln: Line):
+        cur.all_glyphs.extend(ln.glyphs)
         for reg in cur.regions:
             if reg["page"] == ln.page:
                 b = reg["bbox"]
@@ -383,6 +495,13 @@ def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Option
             if _bar_inside(hbars, reg["page"], reg["bbox"]):
                 cur.flags.append("drawn_math_rule")  # fraction bar / radical vinculum
                 break
+        for reg in cur.regions:
+            x0, y0, x1, y1 = reg["bbox"]
+            cur.bars += [
+                (bx0, _page_y(reg["page"], by), bx1) for bx0, by, bx1 in sorted(set(hbars.get(reg["page"], [])))
+                if y0 - 4 <= by <= y1 + 1 and bx0 >= x0 - 2 and bx1 <= x1 + 40
+            ]
+        _rebuild_printed_math(cur)
         questions.append(cur)
         cur, meta_buf = None, ""
 
@@ -411,6 +530,7 @@ def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Option
                 consumed += len(s.text)
             del first
             cur_part = rest
+            add_glyphs(ln, raw[:prefix_len])
             add_region(ln)
             prev_line = ln
             continue
@@ -461,6 +581,8 @@ def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Option
                     rest.append(Span(text=s.text[take:], kind=s.kind, bbox=s.bbox))
                 consumed += len(s.text)
             cur_part = rest
+            cur.part_glyphs.append([])
+            add_glyphs(ln, raw[:prefix_len])
             add_region(ln)
             prev_line = ln
             continue
@@ -475,6 +597,7 @@ def parse_questions(lines: List[Line], hbars: Dict[int, list], stop_page: Option
             if "stacked_math_layout" not in cur.flags:
                 cur.flags.append("stacked_math_layout")
         cur_part.extend([Span(text=" ", kind="normal", bbox=ln.bbox)] + ln.spans)
+        add_glyphs(ln)
         add_region(ln)
         prev_line = ln
     finish()

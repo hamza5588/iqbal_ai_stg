@@ -43,7 +43,8 @@ _DIFFICULTY = {"easy": "easy", "basic": "easy", "intermediate": "medium", "mediu
 LAYOUT_FLAG_TEXT = {
     "stacked_math_layout": "Stacked layout (fraction or radical index) cannot be represented from the text stream",
     "drawn_math_rule": "Drawn fraction bar / radical vinculum near this question",
-    "nested_script": "Script inside a script (e.g. x^(3y²)) - check against the printed page",
+    "nested_script": "An exponent may have swallowed the next letter in the PDF "
+                     "(e.g. x^(3y²) or 3a^(2b) for 3a²b) - check the maths and correct it",
     "metadata_line_unparsed": "Domain/Topic line could not be read",
 }
 
@@ -90,9 +91,31 @@ def _latex_escape(s: str) -> str:
     return s.replace("\\", "\\backslash ").replace("{", "\\{").replace("}", "\\}")
 
 
+# ``$...$`` written by the layout reader, AI Edit or an admin. As in Markdown, a dollar
+# next to a blank or before a digit is money: "$5 and $6" stays text.
+_INLINE_TEX = re.compile(r"\$(?=\S)([^$\n]+?)(?<=\S)\$(?!\d)")
+
+
 def bank_render(text: str) -> str:
-    """HTML for MathJax: prose escaped, each base+script wrapped as ``\\(b^{s}\\)``."""
+    """HTML for MathJax: prose escaped, each base+script wrapped as ``\\(b^{s}\\)`` and
+    ``$...$`` LaTeX passed through as ``\\(...\\)``."""
     text = text or ""
+    out: List[str] = []
+    start = 0
+    for m in _INLINE_TEX.finditer(text):
+        out.append(_render_prose(text[start:m.start()]))
+        out.append(f"\\({html.escape(m.group(1))}\\)")
+        start = m.end()
+    out.append(_render_prose(text[start:]))
+    return "".join(out)
+
+
+def bank_text(text: str) -> str:
+    """The same as ``bank_render`` for pages that escape the text themselves."""
+    return html.unescape(bank_render(text))
+
+
+def _render_prose(text: str) -> str:
     out: List[str] = []
     i = 0
     plain_from = 0
@@ -123,6 +146,10 @@ def render_script_counts(rendered: str) -> Tuple[int, int]:
     return sup, sub
 
 
+def _without_tex(text: str) -> str:
+    return _INLINE_TEX.sub(" ", text)
+
+
 def _glyph_script_counts(text: str) -> Tuple[int, int]:
     return (sum(1 for c in text if c in _SUP_TO_ASCII), sum(1 for c in text if c in _SUB_TO_ASCII))
 
@@ -143,6 +170,7 @@ def verify_question(
     plumber_scripts: Optional[Tuple[int, int]],
     duplicate_of: Optional[int] = None,
     conflicting_duplicate_of: Optional[int] = None,
+    layout_difference: Optional[str] = None,
 ) -> dict:
     """Deterministic checks. ``blocking`` must be empty for ``auto_verified``."""
     checks: List[dict] = []
@@ -155,7 +183,10 @@ def verify_question(
             (blocking if block else warnings).append(f"{name}: {detail}" if detail else name)
 
     stem = (q.stem or "").strip()
-    check("question_text_complete", len(stem) >= 8 and bool(re.search(r"[A-Za-z]", stem)),
+    worded = len(stem) >= 8 and bool(re.search(r"[A-Za-z]", re.sub(r"\\[A-Za-z]+", "", stem)))
+    # "2⁰ = ____" has no word in it but is a whole question: something to work out and a blank.
+    to_fill_in = bool(re.search(r"[^\W_][^_]*_{3,}", stem))
+    check("question_text_complete", worded or to_fill_in,
           "question text missing or too short")
     check("option_count", len(q.options) == 4 and all(o.strip() for o in q.options),
           f"{len(q.options)} options, {sum(1 for o in q.options if not o.strip())} empty")
@@ -178,12 +209,15 @@ def verify_question(
     check("glyphs_mapped", not bad_glyph, "unmapped/private-use glyph in the text")
     check("scripts_have_unicode_form", "^(" not in full_text and "_(" not in full_text,
           "a superscript/subscript has no faithful plain-text form - needs an admin LaTeX check")
-    if plumber_scripts is not None:
+    if q.rebuilt_flags:
+        check("layout_matches_second_engine", not layout_difference, layout_difference or "")
+    elif plumber_scripts is not None:
         native = (q.sup_chars_native, q.sub_chars_native)
         check("scripts_match_second_engine", tuple(plumber_scripts) == native,
               f"PyMuPDF sup/sub chars {native} vs pdfplumber {tuple(plumber_scripts)}")
-    rendered = [bank_render(stem)] + [bank_render(o) for o in q.options]
-    glyphs = [_glyph_script_counts(t) for t in [stem] + list(q.options)]
+    plain = [_without_tex(t) for t in [stem] + list(q.options)]
+    rendered = [bank_render(t) for t in plain]
+    glyphs = [_glyph_script_counts(t) for t in plain]
     lost = [i for i, (r, g) in enumerate(zip(rendered, glyphs)) if render_script_counts(r) != g]
     check("render_preserves_scripts", not lost, f"rendering changed scripts in part(s) {lost}")
     check("provenance", bool(q.pages) and q.number > 0, "missing source page or question number")
@@ -265,6 +299,8 @@ def import_target_bank(
         if assessment_id and existing.assessment_id != assessment_id:
             existing.assessment_id = assessment_id
             db.commit()
+        if existing.extractor_version != tbe.EXTRACTOR_VERSION:
+            _reread_untouched_questions(db, existing, pdf_bytes, user_id)
         return document_summary(existing.id)
 
     os.makedirs(_storage_dir(), exist_ok=True)
@@ -287,22 +323,63 @@ def import_target_bank(
     )
     db.add(doc)
     db.commit()  # stats_json stays NULL until every question is stored = "incomplete"
+    _store_questions(db, doc, extraction, pdf_bytes, user_id)
+    return document_summary(doc.id)
 
+
+def _reread_untouched_questions(db, doc, pdf_bytes: bytes, user_id: Optional[int]) -> None:
+    """The same PDF uploaded again after the reader improved.
+
+    Only questions no admin has approved, rejected or corrected are read again; they
+    were never shown to a student. Everything an admin decided stays as it is.
+    """
+    extraction = tbe.extract_bank(pdf_bytes)
+    keep, stale = set(), []
+    for item in db.query(TargetBankItem).filter(TargetBankItem.document_id == doc.id).all():
+        history = json.loads(item.extraction_metadata_json or "{}").get("history")
+        if item.reviewed_by or history or item.verification_status not in ("needs_review", "auto_verified"):
+            keep.add(item.source_question_number)
+        else:
+            stale.append(item)
+    printed = {q.number for q in extraction.questions}
+    stale = [i for i in stale if i.source_question_number in printed]
+    q_ids = [i.question_id for i in stale]
+    for item in stale:
+        db.delete(item)
+    db.flush()
+    if q_ids:
+        db.query(QuestionTaxonomy).filter(QuestionTaxonomy.question_id.in_(q_ids)).delete(synchronize_session=False)
+        db.query(Question).filter(Question.id.in_(q_ids), Question.is_active.is_(False)).delete(synchronize_session=False)
+    _store_questions(db, doc, extraction, pdf_bytes, user_id, keep=keep)
+    # Last: if this stopped midway, the next upload of the PDF reads it again.
+    doc.extractor_version = extraction.extractor_version
+    db.commit()
+
+
+def _store_questions(db, doc, extraction, pdf_bytes: bytes, user_id: Optional[int], keep=frozenset()) -> None:
+    filename = doc.original_filename
     stems: Dict[str, Tuple[int, str]] = {}
     plumber_cache: dict = {}
     taxonomy_ctx = SimpleNamespace(
-        grade_level=grade, description=None, assessment_type="target_bank",
+        grade_level=doc.grade_level, description=None, assessment_type="target_bank",
         creation_mode="pdf_qa_auto", title="", id=None,
     )
     counts = {"auto_verified": 0, "needs_review": 0}
     failed: List[dict] = []
     for q in extraction.questions:
+        if q.number in keep:  # decided by an admin, but still counts as a possible duplicate
+            stem_key, full_key = _duplicate_keys(q, extraction.answer_key.get(q.number))
+            stems.setdefault(stem_key, (q.number, full_key))
+            continue
+        savepoint = db.begin_nested()
         try:
             status = _store_question(db, doc, q, extraction, stems, plumber_cache, taxonomy_ctx, pdf_bytes, user_id)
+            if savepoint.is_active:  # registering a new topic may have committed already
+                savepoint.commit()
             counts[status] += 1
         except Exception as exc:  # noqa: BLE001 - one bad question never sinks the bank
             logger.exception("Target bank %s: Q%s could not be stored", filename, q.number)
-            db.rollback()
+            savepoint.rollback() if savepoint.is_active else db.rollback()
             failed.append({"question_number": q.number, "error": str(exc)[:200]})
     missing_key = sorted(set(extraction.answer_key) - {q.number for q in extraction.questions})
     stats = {
@@ -317,15 +394,19 @@ def import_target_bank(
     doc.stats_json = json.dumps(stats, ensure_ascii=False)
     db.commit()
     logger.info("Target bank %s imported: %s", filename, stats)
-    return document_summary(doc.id)
+
+
+def _duplicate_keys(q, key) -> Tuple[str, str]:
+    stem_key = re.sub(r"\s+", "", q.stem).casefold()
+    full_key = stem_key + "|" + "|".join(re.sub(r"\s+", "", o).casefold() for o in q.options) + (
+        f"|{key.answer}" if key else "")
+    return stem_key, full_key
 
 
 def _store_question(db, doc, q, extraction, stems, plumber_cache, taxonomy_ctx, pdf_bytes, user_id) -> str:
     """Verify + persist one extracted MCQ; returns its verification status."""
     key = extraction.answer_key.get(q.number)
-    stem_key = re.sub(r"\s+", "", q.stem).casefold()
-    full_key = stem_key + "|" + "|".join(re.sub(r"\s+", "", o).casefold() for o in q.options) + (
-        f"|{key.answer}" if key else "")
+    stem_key, full_key = _duplicate_keys(q, key)
     dup = conflict = None
     if stem_key in stems:
         prev_no, prev_full = stems[stem_key]
@@ -337,8 +418,16 @@ def _store_question(db, doc, q, extraction, stems, plumber_cache, taxonomy_ctx, 
     except Exception as exc:  # noqa: BLE001 - a missing second opinion blocks auto-verification
         logger.warning("Second-engine check failed for Q%s: %s", q.number, exc)
         plumber = None
-    report = verify_question(q, key, plumber_scripts=plumber, duplicate_of=dup, conflicting_duplicate_of=conflict)
-    if plumber is None:
+    difference = None
+    if q.rebuilt_flags:
+        try:
+            difference = tbe.second_engine_layout(pdf_bytes, q, plumber_cache)
+        except Exception as exc:  # noqa: BLE001 - no second opinion, no auto-verification
+            logger.warning("Second-engine layout failed for Q%s: %s", q.number, exc)
+            difference = "second engine unavailable"
+    report = verify_question(q, key, plumber_scripts=plumber, duplicate_of=dup,
+                             conflicting_duplicate_of=conflict, layout_difference=difference)
+    if plumber is None and not q.rebuilt_flags:
         report["blocking"].append("scripts_match_second_engine: second engine unavailable")
 
     correct_idx = _LABELS.index(key.answer) if key and key.answer in _LABELS else 0
@@ -393,6 +482,7 @@ def _store_question(db, doc, q, extraction, stems, plumber_cache, taxonomy_ctx, 
                     "extractor": extraction.extractor_version,
                     "regions": q.regions,
                     "flags": q.flags,
+                    "rebuilt_from_layout": q.rebuilt_flags,
                     "printed_domain": q.printed_domain,
                     "printed_topic": q.printed_topic,
                     "cognitive_level": q.cognitive_level,

@@ -966,11 +966,7 @@ def _bank_items_as_queue(
 ) -> List[dict]:
     """Serve approved bank MCQs selected by AI relevance to the weak area."""
     from app.services.lms.mcq_utils import options_from_json
-    from app.services.quiz.display_format_qa import (
-        finalize_display_text,
-        finalize_option_text,
-        student_render,
-    )
+    from app.services.lms.target_bank_service import bank_text
 
     try:
         rows = _semantic_bank_rows(
@@ -1004,18 +1000,12 @@ def _bank_items_as_queue(
         options, correct_idx = shuffle_options(
             options, int(q.correct_option_index), preserve_order=_has_positional_option(options)
         )
-        q_text, q_latex = finalize_display_text(q.question_text, q.question_latex)
-        safe_opts = []
-        for o in options:
-            ot, ol = finalize_option_text(o.get("text"), o.get("latex"))
-            safe_opts.append(
-                {
-                    "label": o.get("label"),
-                    "text": ot,
-                    "latex": ol,
-                    "render": student_render(ot, ol, inline=True),
-                }
-            )
+        # Approved wording as it is: the clean-up for AI text turned "8 × 7" into a
+        # visible "8 \\times 7" here.
+        safe_opts = [
+            {"label": o.get("label"), "text": o.get("text"), "latex": None, "render": bank_text(o.get("text"))}
+            for o in options
+        ]
         difficulty = ladder[len(out)] if len(out) < len(ladder) else ladder[-1]
         seen_texts.add(key)
         out.append(
@@ -1025,9 +1015,9 @@ def _bank_items_as_queue(
                 "pdf_section": approved_scope,
                 "approved_slo": approved_scope,
                 "rag_thread_id": thread_id,
-                "question_text": q_text or q.question_text,
-                "question_latex": q_latex,
-                "question_render": student_render(q_text, q_latex, inline=False),
+                "question_text": q.question_text,
+                "question_latex": None,
+                "question_render": bank_text(q.question_text),
                 "options": safe_opts,
                 "correct_option_index": correct_idx,
                 "difficulty": difficulty if difficulty in _DIFF_RANK else "medium",
@@ -1130,6 +1120,16 @@ def _refresh_question_display(q: dict) -> dict:
     )
 
     out = dict(q)
+    if out.get("source") == "target_bank":
+        from app.services.lms.target_bank_service import bank_text
+
+        out["question_render"] = bank_text(out.get("question_text"))
+        out["options"] = [
+            {**o, "render": bank_text(o.get("text")), "render_final": True} for o in out.get("options") or []
+        ]
+        # The page must not guess at maths again: it set "non-terminating" as a subtraction.
+        out["render_final"] = True
+        return out
     q_text, q_latex = finalize_display_text(out.get("question_text"), out.get("question_latex"))
     out["question_text"] = q_text or out.get("question_text")
     out["question_latex"] = q_latex

@@ -162,7 +162,7 @@
       '<label>Answer (A–D)<input data-f="correct_label" value="' + esc(it.correct_label) + '" maxlength="1"></label>' +
       '<label>Printed Domain<input data-f="printed_domain" value="' + esc(it.printed_domain || '') + '"></label>' +
       '<label>Printed Topic (subtopic)<input data-f="printed_topic" value="' + esc(it.printed_topic || '') + '"></label>' +
-      '<p class="muted">Use Unicode scripts (x², log₂) or ^( ) / _( ). Saving keeps the original in history and sends the item back to review.</p>' +
+      '<p class="muted">Plain powers can be typed as x², log₂. Fractions and roots go between dollar signs, e.g. $\\frac{1}{2}$, $\\sqrt[3]{5}$, $x^{mn}$. Saving keeps the original in history and sends the item back to review.</p>' +
       '<button class="primary" data-act="save" data-id="' + it.item_id + '">Save correction</button></div></div></section>';
   }
 

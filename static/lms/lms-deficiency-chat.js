@@ -11,6 +11,7 @@
   }
   function fmtOption(opt) {
     if (opt && typeof opt.render === 'string' && opt.render) {
+      if (opt.render_final) return escapeHtml(opt.render);  // approved bank wording, math already marked
       return fmtText(opt.render, true, true);
     }
     var raw = (typeof window.lmsOptionText === 'function')
@@ -20,6 +21,7 @@
   }
   function fmtQuestion(q) {
     if (q && typeof q.question_render === 'string' && q.question_render) {
+      if (q.render_final) return escapeHtml(q.question_render);
       return fmtText(q.question_render, false, true);
     }
     var raw = (typeof window.lmsQuestionText === 'function')
