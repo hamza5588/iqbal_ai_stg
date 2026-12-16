@@ -348,9 +348,8 @@ def _automatic_test_types(db, rows) -> dict[tuple[int, int], str]:
     """(student_id, assessment_id) -> Baseline / FollowUp for the live Analytics page.
 
     What the admin marked always wins. Otherwise the first test a student ever submitted is their
-    Baseline and the rest are FollowUps. Students from the time of diagnostics keep their first
-    diagnostic as Baseline. The first one is looked up in all their attempts, so it does not
-    depend on the chosen dates.
+    Baseline and the rest are FollowUps. The first one is looked up in all their attempts, so it
+    does not depend on the chosen dates.
     """
     marked = {row[3].assessment_id: row[3].test_type for row in rows if row[3] is not None}
     student_ids = {row[2].id for row in rows}
@@ -362,31 +361,23 @@ def _automatic_test_types(db, rows) -> dict[tuple[int, int], str]:
     cohort_marked = {
         row.assessment_id for row in db.query(AssessmentReportClassification).filter_by(cohort_key="default")
     }
-    first_diagnostic: dict[int, int] = {}
     first_test: dict[int, int] = {}
     has_marked_baseline = set()
-    taken = db.query(
-        AssessmentAttempt.student_id, AssessmentAttempt.assessment_id, Assessment.assessment_type
-    ).join(
-        Assessment, Assessment.id == AssessmentAttempt.assessment_id
-    ).filter(
+    taken = db.query(AssessmentAttempt.student_id, AssessmentAttempt.assessment_id).filter(
         AssessmentAttempt.student_id.in_(student_ids or {-1}),
         AssessmentAttempt.status == "submitted",
         AssessmentAttempt.submitted_at.isnot(None),
     ).order_by(AssessmentAttempt.submitted_at, AssessmentAttempt.id)
-    for student_id, assessment_id, kind in taken:
+    for student_id, assessment_id in taken:
         if assessment_id in cohort_baselines:
             has_marked_baseline.add(student_id)
         elif assessment_id not in cohort_marked:
             first_test.setdefault(student_id, assessment_id)
-            if kind == "diagnostic":
-                first_diagnostic.setdefault(student_id, assessment_id)
-    baseline_of = {**first_test, **first_diagnostic}
     result = {}
     for _, assessment, student, _ in rows:
         automatic = (
             "Baseline"
-            if student.id not in has_marked_baseline and baseline_of.get(student.id) == assessment.id
+            if student.id not in has_marked_baseline and first_test.get(student.id) == assessment.id
             else "FollowUp"
         )
         result[(student.id, assessment.id)] = marked.get(assessment.id) or automatic
@@ -710,7 +701,7 @@ def build_report(db, filters, *, live_analytics: bool = False) -> dict:
         # Suffix only when different quiz titles share the same type/day.
         suffix = f"_{same_day_sequence[sequence_key]}" if same_day_sequence[sequence_key] > 1 else ""
         data = files[key]
-        sheet_kind = "Diagnostic" if test_type == "Baseline" else "Quiz"
+        sheet_kind = "First Quiz" if test_type == "Baseline" else "Quiz"
         data.update({
             "test_type": test_type,
             "test_date": test_day,

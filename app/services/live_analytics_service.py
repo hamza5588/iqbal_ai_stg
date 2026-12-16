@@ -47,7 +47,7 @@ def _day(value, name):
 class _QuestionNumbers:
     """Give each different question of a test its own number.
 
-    "Q1" can be another question for another student (a diagnostic per class, shuffled order), and
+    "Q1" can be another question for another student (each has their own first quiz, shuffled order), and
     the page counts answers per question number. Numbers are kept wherever they do not clash.
     """
 

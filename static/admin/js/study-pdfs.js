@@ -226,6 +226,15 @@
     }
   }
 
+  // Left by the question review page when it sends the admin back here.
+  function showReviewNotice() {
+    try {
+      var notice = sessionStorage.getItem('studyPdfsNotice');
+      sessionStorage.removeItem('studyPdfsNotice');
+      if (notice) message(notice, true);
+    } catch (err) { /* storage blocked: no notice */ }
+  }
+
   function bind() {
     var drop = $('spDrop');
     if (!drop) return; // section not available to this admin
@@ -244,6 +253,7 @@
       });
     });
     $('spList').addEventListener('click', onListClick);
+    showReviewNotice();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);

@@ -243,7 +243,7 @@ def test_workbook_matches_admin_download_format_and_export_zips_per_quiz(db):
     file_data = {
         "test_type": "Baseline",
         "test_date": date(2026, 10, 29),
-        "sheet_name": "Diagnostic 29-Oct",
+        "sheet_name": "First Quiz 29-Oct",
         "filename": "Baseline_2026-10-29.xlsx",
         "assessment_id": 1,
         "rows": [[
@@ -258,8 +258,8 @@ def test_workbook_matches_admin_download_format_and_export_zips_per_quiz(db):
     stream = workbook_for_file(file_data)
     workbook = load_workbook(stream, data_only=False)
     # Exact admin download format: one sheet, 26 columns, navy + teal headers.
-    assert workbook.sheetnames == ["Diagnostic 29-Oct"]
-    sheet = workbook["Diagnostic 29-Oct"]
+    assert workbook.sheetnames == ["First Quiz 29-Oct"]
+    sheet = workbook["First Quiz 29-Oct"]
     assert [cell.value for cell in sheet[1]] == list(QUIZ_HEADERS[:26])
     assert sheet["A1"].fill.fgColor.rgb == "001F2865" and sheet["A1"].font.color.rgb == "00FFFFFF"
     assert sheet["N1"].fill.fgColor.rgb == "000D8075" and sheet["S1"].fill.fgColor.rgb == "000D8075"
@@ -275,7 +275,7 @@ def test_workbook_matches_admin_download_format_and_export_zips_per_quiz(db):
     assert sheet.max_column == 26
     second = {
         **file_data,
-        "sheet_name": "Diagnostic 29-Oct",
+        "sheet_name": "First Quiz 29-Oct",
         "filename": "Baseline_2026-10-29_2.xlsx",
         "rows": [[
             "Second", "second@example.com", "School B", "Baseline", date(2026, 10, 29),

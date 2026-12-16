@@ -32,14 +32,14 @@ def school(db):
 
 
 def test_unmarked_tests_need_no_setup(school):
-    add_test(school, 2, datetime(2026, 11, 1, 7), "diagnostic", title="First diagnostic")
+    add_test(school, 2, datetime(2026, 11, 1, 7), title="First quiz")
     add_test(school, 2, datetime(2026, 11, 5, 7), title="Quiz")
-    add_test(school, 2, datetime(2026, 11, 9, 7), "diagnostic", title="Second diagnostic")
+    add_test(school, 2, datetime(2026, 11, 9, 7), "diagnostic", title="Old diagnostic")  # no special place any more
     payload = live_analytics(school)
-    assert types(payload) == {"First diagnostic": "Baseline", "Quiz": "FollowUp", "Second diagnostic": "FollowUp"}
+    assert types(payload) == {"First quiz": "Baseline", "Quiz": "FollowUp", "Old diagnostic": "FollowUp"}
     assert payload["automatic_attempts"] == 3 and payload["first_test_day"] == "2026-11-01"
     # The type does not change with the chosen dates.
-    assert types(live_analytics(school, "2026-11-09", "2026-11-09")) == {"Second diagnostic": "FollowUp"}
+    assert types(live_analytics(school, "2026-11-09", "2026-11-09")) == {"Old diagnostic": "FollowUp"}
     # The Excel report still only contains marked tests.
     assert build_report(school, {"start": "2026-11-01", "end": "2026-11-09"})["files"] == []
 

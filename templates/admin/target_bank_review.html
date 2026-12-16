@@ -51,7 +51,7 @@
     <option value="">All</option>
   </select>
   <button id="bulk" class="primary" title="Approves every auto-verified item of this PDF. Items needing review are approved one by one.">Approve all auto-verified in this PDF</button>
-  <a href="/admin/" class="muted">Back to admin</a>
+  <a href="/admin/#study-pdfs" class="muted">Back to Study PDFs</a>
 </header>
 <main>
   <details class="upload">
@@ -110,6 +110,34 @@
   }
 
   function currentDoc() { return docs.find(function (d) { return String(d.document_id) === document.getElementById('doc').value; }); }
+
+  function waiting(d) {
+    var counts = (d || {}).status_counts || {};
+    return (counts.auto_verified || 0) + (counts.needs_review || 0);
+  }
+
+  // After a decision: the last open question takes the admin back to Study PDFs; when only
+  // the other kind is left, show that instead of an empty list.
+  async function afterDecision() {
+    var hadWaiting = waiting(currentDoc());
+    docs = await api('/api/lms/target-bank/documents');
+    var d = currentDoc(), counts = (d || {}).status_counts || {}, status = document.getElementById('status');
+    if (d && hadWaiting && !waiting(d)) {
+      try {
+        sessionStorage.setItem('studyPdfsNotice', 'Review finished for "' + d.filename + '" (Grade ' + d.grade_level + '): ' +
+          (counts.approved || 0) + ' questions approved' + (counts.rejected ? ', ' + counts.rejected + ' rejected' : '') + '.');
+      } catch (err) { /* private mode: only the notice is lost */ }
+      location.replace('/admin/#study-pdfs');
+      return;
+    }
+    if ((status.value === 'auto_verified' || status.value === 'needs_review') && !counts[status.value] && waiting(d)) {
+      status.value = counts.auto_verified ? 'auto_verified' : 'needs_review';
+      offset = 0;
+    }
+    if (status.value && offset && offset >= (counts[status.value] || 0)) offset = Math.max(0, offset - PAGE);
+    updateBulkButton();
+    await loadItems();
+  }
 
   async function loadItems() {
     var d = currentDoc();
@@ -189,7 +217,7 @@
         });
         await api('/api/lms/target-bank/items/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) });
       }
-      await loadDocs(document.getElementById('doc').value);
+      await afterDecision();
     } catch (err) { alert(err.message); btn.disabled = false; }
   });
 
@@ -208,8 +236,8 @@
     if (!confirm('Approve ' + ids.length + ' auto-verified question(s)? Items needing review are never bulk-approved.')) return;
     try {
       var r = await api('/api/lms/target-bank/items/approve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_ids: ids }) });
-      alert('Approved ' + r.approved.length + (r.skipped.length ? ', skipped ' + r.skipped.length : ''));
-      await loadDocs(document.getElementById('doc').value);
+      if (r.skipped.length) alert('Approved ' + r.approved.length + ', skipped ' + r.skipped.length);
+      await afterDecision();
     } catch (err) { alert(err.message); }
   });
 
