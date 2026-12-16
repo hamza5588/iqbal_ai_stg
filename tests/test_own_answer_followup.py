@@ -78,7 +78,9 @@ def test_own_answer_followup_hard_suppresses_tool_binding():
     # routing rework) - assert own_answer_followup_active is still part of it, not that it's
     # still the last condition before the colon.
     assert "or own_answer_followup_active" in src
-    assert re.search(r"own_answer_followup_active[^\n]*:\s*\n\s*response = user_llm\.invoke", src)
+    # Chat-fix refactor: the flag feeds plain_call, and a plain call invokes the unbound LLM.
+    assert re.search(r"plain_call = bool\([^)]*own_answer_followup_active", src)
+    assert re.search(r"if plain_call or not current_policy\.allowed:\s*\n\s*response = user_llm\.invoke", src)
 
 
 class TestFindLastSubstantiveAiAnswer:

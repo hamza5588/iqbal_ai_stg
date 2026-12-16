@@ -645,6 +645,24 @@ class LLMUsageEvent(Base):
     )
 
 
+class RAGChatWorkspace(Base):
+    """
+    The objects one RAG chat has made, beyond its messages: every lesson (with its versions)
+    and which object the conversation is currently about. One row per chat thread, created on
+    first use. `data` is JSON owned by app/utils/chat_workspace.py.
+
+    rag_threads.last_lesson_text stays the single "active lesson" that the lesson tools and
+    My Lessons read; the workspace keeps the other lessons and the version history so a chat
+    can hold several lessons, switch between them and undo an edit.
+    """
+    __tablename__ = 'rag_chat_workspaces'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    thread_id = Column(String(255), nullable=False, unique=True, index=True)
+    data = Column(Text, nullable=False, default='{}')
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class RouterDecisionEvent(Base):
     """
     Structured trace of one turn-intent routing decision (Phase 4 of the routing rework).

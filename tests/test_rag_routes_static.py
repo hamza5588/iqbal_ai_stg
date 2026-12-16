@@ -85,4 +85,8 @@ def test_summary_intent_search_call_still_present():
     executes) is still there, so this test file keeps meaning something if that code moves.
     """
     src = inspect.getsource(rag_routes.chat)
-    assert "re.search(r'user_\\d+_conv_(\\d+)', provided_thread_id)" in src
+    assert "re.search(r'user_\\d+_conv_(\\d+)', thread_id)" in src
+    # Chat-fix refactor moved the thread lookup into the conversation-link block; the real
+    # crash guard is that chat() never shadows the module-level `re` with a local import.
+    import re as _re
+    assert not _re.search(r"^\s+import re\s*$", src, _re.M)

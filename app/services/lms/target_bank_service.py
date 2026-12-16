@@ -46,6 +46,7 @@ LAYOUT_FLAG_TEXT = {
     "nested_script": "An exponent may have swallowed the next letter in the PDF "
                      "(e.g. x^(3y²) or 3a^(2b) for 3a²b) - check the maths and correct it",
     "metadata_line_unparsed": "Domain/Topic line could not be read",
+    "read_by_ocr": "Read by OCR from a scanned page - compare it with the PDF and correct it",
 }
 
 

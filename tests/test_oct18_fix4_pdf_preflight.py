@@ -385,7 +385,8 @@ def _post_lesson(c, data_bytes):
     )
 
 
-def test_create_lesson_scanned_pdf_rejected_before_processing(lesson_client):
+def test_create_lesson_scanned_pdf_rejected_before_processing_without_ocr(lesson_client, monkeypatch):
+    monkeypatch.setenv("RAG_OCR_ENABLED", "false")
     c, processed = lesson_client
     r = _post_lesson(c, scanned_pdf())
     assert r.status_code == 400
@@ -419,10 +420,10 @@ def test_fully_image_only_rejected_in_both_modes():
 
 def test_non_assessment_label_prefixes_public_message():
     with pytest.raises(AssessmentDocValidationError) as ei:
-        assert_supported_assessment_file("t.pdf", scanned_pdf(), label="Target content PDF")
+        assert_supported_assessment_file("t.pdf", encrypted_pdf(), label="Target content PDF")
     e = ei.value
-    assert e.public_message == "Target content PDF: " + pp.PDF_SCANNED_MESSAGE
-    assert public_error_message(e) == e.public_message and e.reason == "PDF_SCANNED"
+    assert e.public_message == "Target content PDF: " + pp.PDF_PASSWORD_PROTECTED_MESSAGE
+    assert public_error_message(e) == e.public_message and e.reason == "PDF_PASSWORD_PROTECTED"
 
 
 def test_assessment_label_not_prefixed():
@@ -431,13 +432,29 @@ def test_assessment_label_not_prefixed():
     assert ei.value.public_message == pp.PDF_PASSWORD_PROTECTED_MESSAGE
 
 
-def test_create_lesson_mostly_scanned_still_rejected(lesson_client):
+def test_create_lesson_mostly_scanned_still_rejected_without_ocr(lesson_client, monkeypatch):
+    monkeypatch.setenv("RAG_OCR_ENABLED", "false")
     c, processed = lesson_client
     r = _post_lesson(c, scanned_pdf(pages=4, page_numbers=True))
     assert r.status_code == 400 and r.get_json()["code"] == "PDF_SCANNED"
     assert processed == []
 
 
-def test_rag_ingest_uses_default_strict_preflight():
+def test_create_lesson_scanned_pdf_reaches_processing_with_ocr(lesson_client, monkeypatch):
+    # With OCR installed the scan is accepted; its pages are read in process_file.
+    from app.utils import pdf_ocr
+
+    monkeypatch.setattr(pdf_ocr, "ocr_available", lambda: True)
+    c, processed = lesson_client
+    r = _post_lesson(c, scanned_pdf(pages=4, page_numbers=True))
+    assert r.get_json() == {"error": "stop here"}
+    assert len(processed) == 1
+
+
+def test_rag_ingest_allows_scans_only_when_ocr_is_available():
+    # Scanned PDFs pass the RAG ingest preflight only when OCR can read them;
+    # otherwise the preflight stays strict.
     src = (ROOT / "app" / "routes" / "rag_routes.py").read_text(encoding="utf-8")
-    assert "preflight = _preflight_check_pdf(file_bytes)" in src
+    assert "allow_scanned = ocr_available()" in src
+    assert "preflight = _preflight_check_pdf(file_bytes, allow_scanned=allow_scanned)" in src
+    assert "allow_scanned = False" in src

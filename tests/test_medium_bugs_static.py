@@ -58,6 +58,7 @@ def test_qwen_reasoning_effort_unchanged():
 # wording someone thought to hardcode, not any phrasing/language a real user might type.)
 
 def test_expand_query_helper_exists_and_is_llm_based():
+    assert "def _expand_query_for_prefetch(text: str, user_id: Optional[int]) -> str:" in RAG_SERVICE_SRC
     m = re.search(
         r"def _expand_query_for_prefetch\(.*?\n\ndef _prune_messages",
         RAG_SERVICE_SRC, re.S,
@@ -96,9 +97,9 @@ def test_rewrite_falls_back_to_raw_query_on_failure():
 
 
 def test_prefetch_uses_the_rewritten_query():
-    assert re.search(
-        r'"query": _expand_query_for_prefetch\(\s*last_user_msg_text\.strip\(\),\s*pf_user_id,',
-        RAG_SERVICE_SRC,
+    assert (
+        "prefetch_query = _expand_query_for_prefetch(query_request, pf_user_id)" in RAG_SERVICE_SRC
+        and '"query": prefetch_query,' in RAG_SERVICE_SRC
     )
     assert "pf_user_id = _get_user_id_for_thread(thread_id_str)" in RAG_SERVICE_SRC
 

@@ -738,6 +738,27 @@
       // ================================
 
       // Load chat history metadata from backend (mirrors chat.html loadChatHistory)
+      // After a page reload the open chat kept its thread (the server still remembered the
+      // conversation) but showed no messages. Reopen the last conversation once, only when the
+      // chat panel is on screen and still empty, so normal dashboard navigation is unchanged.
+      function restoreLastChatAfterReload() {
+        if (window._lastChatRestoreTried) return;
+        window._lastChatRestoreTried = true;
+        try {
+          const box = document.getElementById('chatMessages');
+          const input = document.getElementById('messageInput');
+          if (!box || !input || !input.offsetParent) return;
+          if (box.querySelector('.chat-message')) return;
+          const last = localStorage.getItem(getLastConversationKey())
+            || localStorage.getItem('teacher_currentRAGConversationId');
+          if (!last) return;
+          const found = chatHistory.find(c => String(c.id) === String(last));
+          if (found) loadChat(found.id);
+        } catch (e) {
+          console.error('Failed to restore the last chat after reload', e);
+        }
+      }
+
       async function loadChatHistoryFromBackend() {
         try {
           const response = await fetch('/get_conversations', {
@@ -748,6 +769,7 @@
             const data = await response.json();
             chatHistory = data.conversations || [];
             renderChatSidebar();
+            restoreLastChatAfterReload();
           } else {
             console.error('Failed to load chat history from backend');
             chatHistory = [];
@@ -6252,6 +6274,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
 
         // Add user message on LEFT side
         addUserMessage(message);
+        let unansweredText = message;
 
         // Clear input and reset height
         input.value = '';
@@ -6278,7 +6301,10 @@ Last Updated: ${new Date().toLocaleDateString()}`;
           const body = {
             message: message,
             thread_id: window.currentRAGThreadId || null,
-            conversation_id: window.currentRAGConversationId || (typeof currentChatId === 'number' ? currentChatId : null)
+            conversation_id: window.currentRAGConversationId || (typeof currentChatId === 'number' ? currentChatId : null),
+            // A message with several tasks comes back one step at a time: this page sends
+            // the later steps itself (next_steps), so each reply shows as soon as it is ready.
+            supports_steps: true
           };
           const sentAt = Date.now();
           let response = null;
@@ -6325,10 +6351,54 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             if (!staleChatSwitch) addAssistantMessage('Error: ' + data.error);
             return;
           }
-          var aiResponse = data.message || 'No response received.';
+          await renderChatReplies(data, staleChatSwitch);
+
+          // Later steps of a multi-step message: one request each, in order.
+          var nextSteps = Array.isArray(data.next_steps) ? data.next_steps.slice() : [];
+          var stepTotal = (data.step && data.step.total) || (nextSteps.length + 1);
+          var stepNumber = 2;
+          while (nextSteps.length && currentChatId === requestChatId) {
+            var stepText = String(nextSteps.shift() || '').trim();
+            if (!stepText) continue;
+            unansweredText = stepText;
+            // The previous step's reply removed the "thinking" bubble: show it again, labelled.
+            window._chatStepLabel = 'Step ' + stepNumber + ' of ' + stepTotal;
+            showTypingIndicator();
+            updateTypingIndicatorText(stepText.slice(0, 80));
+            const stepController = new AbortController();
+            const stepTimeoutId = setTimeout(() => stepController.abort(), 310000);
+            const stepResponse = await fetch('/api/rag/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                message: stepText,
+                thread_id: window.currentRAGThreadId || null,
+                conversation_id: window.currentRAGConversationId || null,
+                chat_step: { n: stepNumber, total: stepTotal }
+              }),
+              signal: stepController.signal
+            });
+            clearTimeout(stepTimeoutId);
+            const stepData = await stepResponse.json().catch(function() { return {}; });
+            if (!stepResponse.ok || stepData.error) {
+              addAssistantMessage('Error: Step ' + stepNumber + ' ("' + escapeHtml(stepText) + '") could not run: '
+                + escapeHtml(stepData.error || 'please send it again.'));
+              break;
+            }
+            await renderChatReplies(stepData, currentChatId !== requestChatId);
+            stepNumber += 1;
+          }
+
+          async function renderChatReplies(data, staleChatSwitch) {
+          var replies = (Array.isArray(data.steps) && data.steps.length)
+            ? data.steps
+            : [{ message: data.message, turn_status: data.turn_status, lesson_finalized: data.lesson_finalized }];
           if (staleChatSwitch) {
             // Still record it against the chat it actually belongs to, just not on screen.
-            appendMessageToChat(requestChatId, 'assistant', aiResponse);
+            replies.forEach(function (r) {
+              appendMessageToChat(requestChatId, 'assistant', r.message || 'No response received.');
+            });
             return;
           }
           if (data.thread_id) {
@@ -6339,18 +6409,29 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             window.currentRAGConversationId = data.conversation_id;
             try { localStorage.setItem('teacher_currentRAGConversationId', data.conversation_id); } catch (e) {}
           }
+          for (var ri = 0; ri < replies.length; ri++) {
+          var reply = replies[ri] || {};
+          var aiResponse = reply.message || 'No response received.';
           // Keep currentLessonMarkdown in sync with the actual AI lesson (so Save stores the real lesson, not
           // the template). Always sync on any active RAG thread turn - a length/shape heuristic here
           // previously skipped short but legitimate lesson edits (e.g. "I've added that equation"),
           // so Save could persist a stale prior turn instead of the teacher's most recent change.
+          const isNonDraftReply = reply.turn_status && (
+            reply.turn_status === 'error' ||
+            reply.turn_status === 'clarification' ||
+            reply.turn_status === 'combined' ||
+            reply.turn_status === 'notice'
+          );
+          if (!isNonDraftReply) {
           if (window.currentRAGThreadId && aiResponse) {
             currentLessonMarkdown = aiResponse;
+          }
           }
           var formatted = (typeof TeacherChatFormatter !== 'undefined' && TeacherChatFormatter.formatChatResponse)
             ? TeacherChatFormatter.formatChatResponse(aiResponse) : escapeHtml(aiResponse);
           addAssistantMessage(formatted);
           await refreshSaveLessonAvailability();
-          if (data.lesson_finalized) {
+          if (reply.lesson_finalized) {
             // "save this lesson" only finalizes the draft on the server. Put it in
             // My Lessons now, so the teacher is not left with a chat that says it is saved
             // while My Lessons has nothing. The Save button stays available if this fails.
@@ -6362,17 +6443,20 @@ Last Updated: ${new Date().toLocaleDateString()}`;
           } else if (window._lessonSaveFlowStep === 1 && window.currentRAGThreadId) {
             updateLessonSaveFlowStrip(1);
           }
+          }
+          }
         } catch (e) {
           if (currentChatId === requestChatId) {
             console.error('Chat request failed', e);
             addAssistantMessage('The connection was lost before the answer arrived. '
               + 'Please check your internet and send your message again.');
             if (!input.value.trim()) {
-              input.value = message;
+              input.value = unansweredText;
               autoResizeTextarea(input);
             }
           }
         } finally {
+          window._chatStepLabel = null;
           window.teacherChatRequestInFlight = false;
           updateSendButton();
           stopChatProgressPolling();
@@ -7133,31 +7217,56 @@ To continue your learning journey:
       // instead of a static spinner.
       function updateTypingIndicatorText(message) {
         const el = document.getElementById('typing-indicator-text');
-        if (el && message) el.textContent = message;
+        // During a multi-step message keep "Step 2 of 3" in front: progress polling rewrites
+        // this text every few seconds and would otherwise hide which step is running.
+        const label = window._chatStepLabel ? window._chatStepLabel + ' — ' : '';
+        if (el && message) el.textContent = label + message;
       }
 
       let _chatProgressPollTimer = null;
+      let _chatProgressPollGeneration = 0;
 
       function startChatProgressPolling(threadId) {
         stopChatProgressPolling();
         if (!threadId) return;
-        _chatProgressPollTimer = setInterval(async function () {
+        const generation = ++_chatProgressPollGeneration;
+        const startedAt = Date.now();
+
+        async function pollChatProgress() {
           try {
             const res = await fetch('/api/rag/chat-progress/' + encodeURIComponent(threadId), {
               credentials: 'include'
             });
-            if (!res.ok) return;
-            const data = await res.json();
-            if (data && data.message) updateTypingIndicatorText(data.message);
+            if (generation !== _chatProgressPollGeneration) return;
+            if (res.ok) {
+              const data = await res.json();
+              if (generation !== _chatProgressPollGeneration) return;
+              if (data && data.message) {
+                const elapsedSeconds = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+                updateTypingIndicatorText(data.message + ' (' + elapsedSeconds + 's)');
+              } else {
+                updateTypingIndicatorText('AI is thinking...');
+              }
+            }
           } catch (e) {
             // Best-effort only - never surface this as a chat error.
+          } finally {
+            // Await each poll before scheduling the next one. This avoids overlapping
+            // ownership/Redis requests when the server is busy.
+            if (generation === _chatProgressPollGeneration) {
+              _chatProgressPollTimer = setTimeout(pollChatProgress, 1500);
+            }
           }
-        }, 800);
+        }
+
+        // Show the first real backend stage immediately instead of waiting one interval.
+        pollChatProgress();
       }
 
       function stopChatProgressPolling() {
+        _chatProgressPollGeneration += 1;
         if (_chatProgressPollTimer) {
-          clearInterval(_chatProgressPollTimer);
+          clearTimeout(_chatProgressPollTimer);
           _chatProgressPollTimer = null;
         }
       }
@@ -7735,14 +7844,22 @@ Align everything with the lesson objectives and do not invent missing informatio
           // first, so a stale checkpoint can never be resumed by the next message.
           // Keeps the uploaded document (vectors/file) intact.
           const threadIdToReset = window.currentRAGThreadId;
+          let resetOk = !threadIdToReset;
           if (threadIdToReset) {
             try {
-              await fetch('/api/rag/thread/' + encodeURIComponent(threadIdToReset) + '/reset', {
+              const resetResponse = await fetch('/api/rag/thread/' + encodeURIComponent(threadIdToReset) + '/reset', {
                 method: 'POST',
                 credentials: 'include'
               });
+              resetOk = resetResponse.ok;
+              if (!resetOk) {
+                addAssistantMessage("Couldn't reset the chat. Please try again.");
+                return;
+              }
             } catch (e) {
               console.error('Failed to reset thread conversation on server', e);
+              addAssistantMessage("Couldn't reset the chat. Please try again.");
+              return;
             }
           }
 

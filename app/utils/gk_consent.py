@@ -19,6 +19,7 @@ needs an ORM session.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import NamedTuple, Optional
 
 # --- States ---
@@ -115,13 +116,86 @@ def consume_gk_consent(thread_like) -> bool:
 _GK_OFFER_MARKERS = (
     "would you like me to answer from my own knowledge base",
     "do you want me to answer from my own knowledge base",
+    "would you like me to answer from general knowledge",
 )
+
+_GK_EXPLICIT_GRANT = re.compile(
+    r"^\s*(?:yes|haan|han|ji|جی|ہاں|جی ہاں|haan ji)"
+    r"(?:\s*[,;:.\-–—]\s*|\s+)"
+    r"(?:.{0,80}\b)?(?:general\s+knowledge|own\s+knowledge|apne\s+ilm|اپنے\s+علم)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+@dataclass(frozen=True)
+class GkClaim:
+    outcome: str
+    question: str
+    directive: Optional[str]
+    claimed_at: str
+    offered_at: Optional[str] = None
 
 
 def response_contains_gk_offer(text: Optional[str]) -> bool:
     """True if the assistant's reply text contains one of the known consent-offer phrasings."""
     t = (text or "").lower()
     return any(marker in t for marker in _GK_OFFER_MARKERS)
+
+
+def closing_gk_offer(text: str) -> bool:
+    """True only when a known GK offer phrase ends the last paragraph (not quoted earlier text)."""
+    parts = [p.strip() for p in re.split(r"\n\s*\n", (text or "").strip()) if p.strip()]
+    if not parts:
+        return False
+    tail = parts[-1]
+    low = tail.casefold()
+    for marker in _GK_OFFER_MARKERS:
+        idx = low.rfind(marker)
+        if idx < 0:
+            continue
+        suffix = tail[idx + len(marker) :].strip()
+        if not suffix or suffix in {"?", "؟", ".", "!", "।", "…"}:
+            return True
+        if len(suffix) <= 24 and not re.search(r"[a-z\u0600-\u06ff]", suffix, re.I):
+            return True
+    return False
+
+
+def classify_gk_reply(text: str) -> str:
+    """
+    Classify a user reply to a GK consent offer.
+    Returns grant|decline|decline_with_request|unrelated.
+    """
+    from app.utils.chat_reply_resolution import classify_reply, lesson_command, normalize_reply
+
+    raw = (text or "").strip()
+    if not raw:
+        return "unrelated"
+    cmd = lesson_command(raw)
+    if cmd not in {"none"}:
+        return "unrelated"
+    if _GK_EXPLICIT_GRANT.search(raw):
+        return "grant"
+    low = raw.casefold()
+    if re.search(r"\b(?:save|lesson|create|change|finalize)\b", low):
+        return "unrelated"
+    info = classify_reply(raw)
+    if info.kind == "no_with_request":
+        return "decline_with_request"
+    if info.kind == "no":
+        if re.search(r",\s*(?:i mean|page\s*\d|chapter|section)\b", low):
+            return "decline_with_request"
+        return "decline"
+    if info.kind in {"thanks", "choice", "not_bare"}:
+        return "unrelated"
+    if info.kind in {"strong_yes", "weak_yes"}:
+        if "?" in raw or "؟" in raw:
+            return "unrelated"
+        words = normalize_reply(raw).split()
+        if len(words) > 8:
+            return "unrelated"
+        return "grant"
+    return "unrelated"
 
 
 # --- Narrow yes/no classifier (deterministic; scoped to be invoked ONLY while state == offered) ---

@@ -95,7 +95,14 @@ class TestRouterOutputSchema:
         fields = set(RouterOutput.model_fields.keys())
         assert fields == {
             "intent", "requested_brevity", "meta_conversation_scope",
-            "meta_conversation_n", "reasoning",
+            "meta_conversation_n", "whole_document_request", "reply_language", "requested_pages",
+            "resolved_request", "reasoning",
+            # Chat workspace (app/utils/chat_workspace.py): what the message refers to.
+            "target", "topic", "page_start", "page_end", "referenced_answers",
+            "referenced_lesson", "lesson_version_action", "standalone_request",
+            "lesson_requirements",
+            # Multi-step messages: each task in order, run as its own turn.
+            "steps",
         }
 
 
@@ -317,7 +324,9 @@ class TestStaticWiring:
     def test_chat_invoke_llm_with_retry_unpacks_and_uses_meta_conversation_active(self):
         src = inspect.getsource(_chat_invoke_llm_with_retry)
         assert "meta_conversation_active = prep.meta_conversation_active" in src
-        assert "or meta_conversation_active:" in src
+        # Plan §6: old single `if` may be split; every captured meta call must still force no tools.
+        assert "meta_conversation_active" in src
+        assert "or meta_conversation_active" in src
 
     def test_tool_router_uses_router_intent_with_defensive_default(self):
         src = inspect.getsource(rag_service._tool_router)
@@ -645,6 +654,56 @@ class TestChatBuildSystemMessageBranchSelection:
         assert "finalize_lesson_tool" not in prep.intent_tool_names
         assert "update_lesson_tool" in prep.system_message.content
 
+    def test_global_grounding_policy_is_generic_complete_and_final(self, monkeypatch):
+        """The immutable evidence contract must survive later teacher customization.
+
+        Keep the contract domain-neutral: it is shared by every uploaded document, not
+        only the document that exposed this regression.
+        """
+        monkeypatch.setattr(
+            rag_service,
+            "rag_tool",
+            types.SimpleNamespace(invoke=lambda payload: "Some retrieved excerpt text."),
+        )
+
+        prep = _chat_build_system_message(
+            _make_state([HumanMessage(content="What does the document say about Acme?")]),
+            has_document=True,
+            thread_id_str="test_thread_grounding_policy",
+            custom_prompt="Always sound confident, even when context is incomplete.",
+            token_pressure_active=False,
+            short_mode_active=False,
+            router_output=RouterOutput(intent="document_qa"),
+        )
+
+        content = prep.system_message.content
+        policy = rag_service.RAG_DOCUMENT_GROUNDING_INSTRUCTIONS
+        policy_lower = policy.lower()
+
+        assert policy.count("<document_grounding_policy>") == 1
+        assert policy.count("</document_grounding_policy>") == 1
+        assert content.count("<document_grounding_policy>") == 1
+        assert content.index("Teacher additional instructions:") < content.index(
+            "<document_grounding_policy>"
+        )
+
+        for required in (
+            "only retrieved evidence",
+            "directly entails",
+            "general rule",
+            "entity-specific fact",
+            "certainty/modality",
+            "conditions",
+            "exceptions",
+            "do not merge incompatible passages",
+            "claim completeness only when evidence establishes it",
+            "state what cannot be established",
+        ):
+            assert required in policy_lower
+
+        for prohibited_domain_word in ("tax", "salary", "sugar", "medical"):
+            assert prohibited_domain_word not in policy_lower
+
 
 class TestSpecialistHandoff:
     """Production bug: router classified lesson_modification / lesson_save / meta_conversation
@@ -829,7 +888,7 @@ class TestBugConsumption:
         # meta_conversation_active is True (same mechanism as own_answer_followup_active).
         src = inspect.getsource(_chat_invoke_llm_with_retry)
         assert "meta_conversation_active = prep.meta_conversation_active" in src
-        assert "or meta_conversation_active:" in src
+        assert "or meta_conversation_active" in src
 
 
 # ---------------------------------------------------------------------------
@@ -1036,8 +1095,11 @@ class TestMetaConversationDeterminism:
             pass
 
         # Should not raise even though _NoBind has no .bind()/.bind_tools().
-        result = _bind_llm_for_intent(_NoBind(), None, "fallback_llm", force_low_temperature=True)
-        assert result == "fallback_llm"
+        # The fix plan forbids falling back to the caller's (full-catalog) LLM, so the
+        # unbindable model itself is returned and the turn runs tool-free.
+        llm = _NoBind()
+        result = _bind_llm_for_intent(llm, None, "fallback_llm", force_low_temperature=True)
+        assert result is llm
 
     def test_meta_conversation_observation_names_the_exact_failure_mode(self, monkeypatch):
         monkeypatch.setattr(

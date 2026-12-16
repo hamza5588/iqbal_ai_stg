@@ -624,13 +624,14 @@ def _require_openai_api_key() -> str:
     )
 
 
-def create_vision_llm():
+def create_vision_llm(provider: Optional[str] = None):
     """
     Vision LLM for hybrid text+image analysis.
+    ``provider`` overrides QUIZ_VISION_PROVIDER for one caller (RAG ingest).
     QUIZ_VISION_PROVIDER=openai → gpt-4o (or OPENAI_VISION_MODEL).
     Default / groq → Qwen multimodal on Groq.
     """
-    provider = (os.getenv("QUIZ_VISION_PROVIDER") or "groq").strip().lower()
+    provider = (provider or os.getenv("QUIZ_VISION_PROVIDER") or "groq").strip().lower()
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
