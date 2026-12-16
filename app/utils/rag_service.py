@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from app.utils.db import get_db
 from app.utils.encryption import decrypt_api_key
 from app.utils.chat_progress import set_progress as _set_chat_progress
+from app.utils.question_lookup import find_question_chunks, requested_question_numbers
 from app.models.database_models import RAGPrompt, RAGThread, RAGChunk, RAGHeading, SystemSettings
 from app.config import Config
 logger = logging.getLogger(__name__)
@@ -548,6 +549,20 @@ def _apply_strict_response_cap(
     return compact
 
 
+# Labels of our own evidence blocks, and gpt-oss's citation form of them ("【Evidence 2†page=1】").
+_EVIDENCE_LABEL_RE = re.compile(
+    r"[ \t]*(?:【[^】\n]*(?:†|evidence|page|source|chunk)[^】\n]*】"
+    r"|\[\s*Evidence\s+\d[^\]\n]*\]"
+    r"|\(\s*Evidence\s+\d[\d\s,;&and-]*\))",
+    re.IGNORECASE,
+)
+
+
+def _strip_evidence_labels(text: str) -> str:
+    """Remove internal evidence labels; they mean nothing to the reader."""
+    return _EVIDENCE_LABEL_RE.sub("", text or "")
+
+
 def _sanitize_user_facing_response(text: Any) -> str:
     """
     Remove visible chain-of-thought/meta prefaces that sometimes leak into
@@ -605,6 +620,7 @@ def _sanitize_user_facing_response(text: Any) -> str:
         out,
         flags=re.IGNORECASE,
     ).strip()
+    out = _strip_evidence_labels(out)
     out = _normalize_math_markdown_for_rendering(out)
     return out
 
@@ -931,7 +947,9 @@ def _build_meta_conversation_prefetch_blob(router_output: "RouterOutput", search
     )
 
 
-def _expand_query_for_prefetch(text: str, user_id: Optional[int]) -> str:
+def _expand_query_for_prefetch(
+    text: str, user_id: Optional[int], earlier_messages: Optional[List[str]] = None
+) -> str:
     """
     rag_tool() rejects single-word queries outright (needs >= 2 words for meaningful
     retrieval), and even short multi-word phrasings like "summarize it"/"summarize the doc"
@@ -953,11 +971,22 @@ def _expand_query_for_prefetch(text: str, user_id: Optional[int]) -> str:
     t = (text or "").strip()
     if not t or len(t.split()) > 4:
         return t
+    if requested_question_numbers(t):
+        # "show question 10" is already exact; a rewrite could lose the number.
+        return t
     try:
         llm = get_rag_llm(user_id=user_id, timeout=8, temperature=0)
+        earlier = "\n".join(f"- {m[:200]}" for m in (earlier_messages or []) if m)
+        context = (
+            "The user's earlier messages, oldest first. If the short message only makes sense as a "
+            "follow-up to one of them (e.g. \"show it\"), put what it refers to, including any "
+            f"question or page number, in the query:\n{earlier}\n\n"
+            if earlier else ""
+        )
         prompt = (
             "The user sent this short message in a chat where they can ask questions about "
             f"an uploaded PDF document: \"{t}\"\n\n"
+            f"{context}"
             "Rewrite it as a clear, specific search query (at least a few words) suitable for "
             "a document search/retrieval system. If it's a request to summarize, get an "
             "overview of, or understand the whole document (in any wording or language), "
@@ -3865,7 +3894,8 @@ def rag_tool(query: str, thread_id: Optional[str] = None):
         return (
             "Error: Query cannot be empty. Provide a specific topic or question to search for in the document."
         )
-    if len(q.split()) < 2:
+    question_numbers = requested_question_numbers(q)
+    if len(q.split()) < 2 and not question_numbers:
         return (
             "Error: Query is too short for meaningful retrieval. "
             "Use at least two words, e.g. 'explain radioactivity' instead of a single word."
@@ -3967,6 +3997,23 @@ def rag_tool(query: str, thread_id: Optional[str] = None):
                     metadata = list(page1_result.get("metadata", [])[: len(page1_content)])
                     logger.info(f"rag_tool: used page 1 only for person/author query ({len(context)} chunks)")
     # Legacy fallback: author query with no/inadequate results still get page 1 (already handled above)
+
+    if question_numbers and user_id is not None:
+        from app.utils.rag_vectorstore import query_all_chunks
+        all_chunks = query_all_chunks(thread_id=thread_id, user_id=user_id)
+        exact = []
+        for number in question_numbers:
+            for chunk in find_question_chunks(all_chunks, number):
+                if chunk not in exact:
+                    exact.append(chunk)
+        if exact:
+            exact_texts = {c["text"] for c in exact}
+            rest = [(t, m) for t, m in zip(context, metadata) if t not in exact_texts]
+            context = [c["text"] for c in exact] + [t for t, _ in rest]
+            metadata = [
+                {"page": c["page"], "source": c["source"], "chunk_index": c["chunk_index"]} for c in exact
+            ] + [m for _, m in rest]
+        logger.info("rag_tool: question numbers %s matched %d chunk(s)", question_numbers, len(exact))
     
     # Get thread metadata from DB
     thread_meta = _get_thread_metadata_from_db(str(thread_id)) or {}
@@ -4005,7 +4052,8 @@ def rag_tool(query: str, thread_id: Optional[str] = None):
         f"{content_block}\n\n"
         "Citation policy for this evidence:\n"
         "- Cite only page numbers that appear in the evidence headers above.\n"
-        "- If page is unknown, cite using section/source wording instead of inventing a page number.\n\n"
+        "- If page is unknown, cite using section/source wording instead of inventing a page number.\n"
+        "- Cite as (page N). Never write the label \"Evidence N\" in the answer.\n\n"
         f"Source file: {source_file}. Total pages: {num_pages or 'unknown'}."
     )
     _rag_step("build_content_for_llm")
@@ -4329,7 +4377,7 @@ def update_lesson_tool(full_lesson_text: str, thread_id: str) -> str:
         result["reason"] = "No active document thread to update a lesson for."
         return json.dumps(result)
 
-    content = (full_lesson_text or "").strip()
+    content = _strip_evidence_labels(full_lesson_text).strip()
     if not content:
         result["reason"] = "No lesson content was provided to save."
         return json.dumps(result)
@@ -4576,6 +4624,24 @@ def _select_intent_tool_names(intent: str) -> Optional[Tuple[str, ...]]:
             "update_lesson_tool",
         )
     return None
+
+
+# Read-only document lookups, safe to offer when a turn that was given no tools needs one.
+_DOCUMENT_LOOKUP_TOOL_NAMES = ("rag_tool", "get_page_tool")
+
+
+def _is_tool_call_rejected_error(error_msg: str) -> bool:
+    """Groq refused the model's tool call: none were offered, or it named one that was not."""
+    lower = (error_msg or "").lower()
+    return "tool_use_failed" in lower or "model called a tool" in lower
+
+
+def _may_look_up_document(intent: Optional[str], has_document: bool) -> bool:
+    """
+    Whether a no-tools turn may still read the document once the model shows it needs to.
+    Questions about the conversation itself and greetings must never search the PDF.
+    """
+    return has_document and intent in ("clarification", "own_answer_followup")
 
 
 def _resolve_intent_tools(intent_tool_names: Optional[Tuple[str, ...]]) -> Optional[List[Any]]:
@@ -5098,7 +5164,7 @@ Intents:
 - own_answer_followup: user is asking the assistant to explain/justify/clarify a specific detail from the ASSISTANT'S OWN previous answer (e.g. "explain why 2x", "how did you get that number", "why not x instead").
 - meta_conversation: user is asking about the CONVERSATION ITSELF (what they asked before, to repeat/paste their own earlier question) - NOT a question about the document's content.
 - greeting_casual: greetings, thanks, small talk with no substantive request.
-- clarification: the message is too vague/underspecified to act on (e.g. a single bare word like "explain" or "what").
+- clarification: the message is too vague/underspecified to act on (e.g. a single bare word like "explain" or "what"). Never use it when the recent conversation shows what the message refers to.
 - general_knowledge_qa: user explicitly wants an answer from general knowledge, not the document.
 - lesson_modification: user wants to change/edit a lesson that is being built.
 - lesson_qa: a question specifically about a lesson currently being built/discussed (not the source document).
@@ -5118,6 +5184,7 @@ Examples:
 9. "what is the capital of France" (no document context relevant) -> intent=general_knowledge_qa
 10. "save this as a lesson" -> intent=lesson_save
 11. "what did I ask you first in this conversation?" -> intent=meta_conversation, meta_conversation_scope=first_question (the VERY FIRST question, not the most recent - do not confuse with last_question)
+12. after the user asked to see a question or page of the document: "can you display", "show it", "yes show me" -> intent=document_qa (a short follow-up to that request, not a vague message)
 
 RECENT CONVERSATION (most recent last):
 ---
@@ -5836,7 +5903,14 @@ def _chat_build_system_message(
                     pf_user_id = _get_user_id_for_thread(thread_id_str)
                     out_pf = rag_tool.invoke(
                         {
-                            "query": _expand_query_for_prefetch(last_user_msg_text.strip(), pf_user_id),
+                            "query": _expand_query_for_prefetch(
+                                last_user_msg_text.strip(),
+                                pf_user_id,
+                                [
+                                    str(m.content) for m in raw_messages[:max(last_human_idx_pf, 0)]
+                                    if isinstance(m, HumanMessage)
+                                ][-3:],
+                            ),
                             "thread_id": thread_id_str,
                         }
                     )
@@ -5944,6 +6018,10 @@ def _chat_build_system_message(
     if router_output.intent == "meta_conversation":
         meta_conversation_active = True
     intent_tool_names = _select_intent_tool_names(router_output.intent)
+    if tool_outputs_present and _may_look_up_document(router_output.intent, has_document):
+        # This turn already recovered by reading the document; keep the same tools for the
+        # rest of it instead of failing and recovering again on every step.
+        intent_tool_names = _DOCUMENT_LOOKUP_TOOL_NAMES
     if router_output.intent in ("lesson_modification", "lesson_save", "meta_conversation"):
         specialist_blob = _build_specialist_handoff_observation(
             router_output, thread_id_str=thread_id_str, raw_messages=raw_messages
@@ -6309,6 +6387,8 @@ def _chat_invoke_llm_with_retry(
 
     mode_flags = [short_mode_active, token_pressure_active]
     force_flat_qwen_turn = False
+    recovery_llm = None
+    forbid_tools_note = False
 
     initial_max_messages = 7
     max_attempts = 4
@@ -6354,12 +6434,20 @@ def _chat_invoke_llm_with_retry(
             insert_at = 1 if messages and isinstance(messages[0], SystemMessage) else 0
             messages.insert(insert_at, HumanMessage(content=fallback_q))
 
+        if forbid_tools_note:
+            messages.append(SystemMessage(content=(
+                "No tools are available for this reply. Do not call any tool. "
+                "Answer the user's last message now in plain text."
+            )))
+
         try:
             if provider == "groq":
                 groq_rate_limiter.wait_if_needed()
             if attempt == 0:
                 _set_chat_progress(thread_id_str, "✍️ Composing your answer...")
-            if force_flat_qwen_turn or tool_round_limit_reached or mode_flags[1] or own_answer_followup_active or meta_conversation_active:
+            if recovery_llm is not None:
+                response = recovery_llm.invoke(messages, config=config)
+            elif force_flat_qwen_turn or tool_round_limit_reached or mode_flags[1] or own_answer_followup_active or meta_conversation_active:
                 response = user_llm.invoke(messages, config=config)
             else:
                 response = user_llm_with_tools.invoke(messages, config=config)
@@ -6596,8 +6684,7 @@ def _chat_invoke_llm_with_retry(
                 error_response = AIMessage(
                     content=(
                         "⚠️ **Context Length Error**: The conversation is too long to process. "
-                        "Please start a new conversation or upload a shorter document.\n\n"
-                        f"*Error details: {error_msg}*"
+                        "Please start a new conversation or upload a shorter document."
                     )
                 )
                 _write_speed_log("chat_node", thread_id_str, perf_steps, perf_started)
@@ -6647,12 +6734,30 @@ def _chat_invoke_llm_with_retry(
                     continue
                 error_response = AIMessage(
                     content=(
-                        "⚠️ **Model token limit error**: The requested completion length exceeds this model's limit.\n\n"
-                        f"*Error details: {error_msg}*"
+                        "⚠️ **Model token limit error**: The requested completion length exceeds this model's limit."
                     )
                 )
                 _write_speed_log("chat_node", thread_id_str, perf_steps, perf_started)
                 return {"messages": [error_response]}
+
+            # The model tried to use a tool this call did not offer. Repeating the same call
+            # fails the same way, so change what is offered.
+            if _is_tool_call_rejected_error(error_msg) and attempt < effective_max_attempts - 1:
+                if (
+                    recovery_llm is None
+                    and not forbid_tools_note
+                    and not tool_round_limit_reached
+                    and not mode_flags[1]
+                    and _may_look_up_document(router_intent, has_document)
+                ):
+                    logger.info("Tool call rejected on a no-tools turn; retrying with document lookup tools")
+                    recovery_llm = _bind_llm_for_intent(user_llm, _DOCUMENT_LOOKUP_TOOL_NAMES, user_llm)
+                    continue
+                if recovery_llm is not None or not prep.intent_tool_names or tool_round_limit_reached or mode_flags[1]:
+                    logger.info("Tool call rejected; retrying with a plain-text instruction")
+                    recovery_llm = None
+                    forbid_tools_note = True
+                    continue
 
             # Qwen/Groq chat-template failure on multi-step tool turns.
             if _chat_is_missing_user_query_template_error(error_msg):
@@ -6672,8 +6777,7 @@ def _chat_invoke_llm_with_retry(
                     content=(
                         "⚠️ **Model template error**: The model could not continue after reading the document. "
                         "Please try again with a shorter request (e.g. summarize chapter 1), "
-                        "or switch to another Groq model in settings.\n\n"
-                        f"*Error details: {error_msg}*"
+                        "or switch to another Groq model in settings."
                     )
                 )
                 _write_speed_log("chat_node", thread_id_str, perf_steps, perf_started)
@@ -6688,8 +6792,7 @@ def _chat_invoke_llm_with_retry(
                     content=(
                         "⚠️ **Connection Error**: Unable to connect to the AI service. "
                         "The server may be temporarily unavailable.\n\n"
-                        "Please try again in a few moments, or contact support if the issue persists.\n\n"
-                        f"*Error details: {error_msg}*"
+                        "Please try again in a few moments, or contact support if the issue persists."
                     )
                 )
             else:
@@ -6702,8 +6805,7 @@ def _chat_invoke_llm_with_retry(
                 error_response = AIMessage(
                     content=(
                         "⚠️ **Error**: An error occurred while processing your request.\n\n"
-                        "Please try again, or contact support if the issue persists.\n\n"
-                        f"*Error details: {error_msg}*"
+                        "Please try again, or contact support if the issue persists."
                     )
                 )
             _write_speed_log("chat_node", thread_id_str, perf_steps, perf_started)

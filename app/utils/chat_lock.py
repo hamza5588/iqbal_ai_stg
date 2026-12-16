@@ -133,6 +133,19 @@ def acquire_chat_lock(key: str, timeout_seconds: float) -> Optional[Any]:
     return None
 
 
+def is_chat_locked(key: str) -> bool:
+    """True while a turn for `key` is still running."""
+    client = _get_redis_client()
+    if client is not None:
+        try:
+            return bool(client.exists(f"chat_lock:{key}"))
+        except Exception as exc:
+            logger.debug("Chat lock: exists check failed for key=%s: %s", key, exc)
+    with _fallback_locks_guard:
+        lock = _fallback_locks.get(key)
+    return bool(lock and lock.locked())
+
+
 def release_chat_lock(handle: Any) -> None:
     """Best-effort release - never raises, so a release-time hiccup can never mask or replace
     the turn's actual response."""

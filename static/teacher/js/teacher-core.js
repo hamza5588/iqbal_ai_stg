@@ -6186,6 +6186,44 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         window.currentRAGConversationId = window.currentRAGConversationId || null;
       }
 
+      // The connection dropped while the server was answering. The server still finishes the
+      // turn and saves it, so wait for that answer instead of showing "Failed to fetch".
+      // Returns the same fields as POST /api/rag/chat, or null if the message never arrived.
+      async function recoverLostChatAnswer(threadId, message, sentAt) {
+        if (!threadId) return null;
+        updateTypingIndicatorText('Connection lost. Getting your answer...');
+        const giveUpAt = Date.now() + 310000;
+        const offlineUntil = Date.now() + 60000;
+        let reached = false;
+        let idleChecks = 0;
+        while (Date.now() < giveUpAt) {
+          await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+          const controller = new AbortController();
+          const timer = setTimeout(function () { controller.abort(); }, 15000);
+          try {
+            const res = await fetch('/api/rag/chat-last-turn/' + encodeURIComponent(threadId), {
+              credentials: 'include', signal: controller.signal
+            });
+            if (res.status === 401 || res.status === 403 || res.status === 404) return null;
+            if (!res.ok) throw new Error('status ' + res.status);
+            const data = await res.json();
+            reached = true;
+            const turn = data.turn;
+            // Same text, saved after this send: not an older answer to the same question.
+            if (turn && turn.question.trim() === message
+                && turn.age_seconds * 1000 <= Date.now() - sentAt + 1000) return turn;
+            idleChecks = data.in_progress ? 0 : idleChecks + 1;
+            if (idleChecks >= 3) return null;
+          } catch (e) {
+            // Still offline: keep trying for a minute, then let the teacher decide.
+            if (!reached && Date.now() > offlineUntil) return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        return null;
+      }
+
       // Send message - integrated with POST /api/rag/chat (real PDF/RAG backend)
       async function sendMessage() {
         const input = document.getElementById('messageInput');
@@ -6242,14 +6280,25 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             thread_id: window.currentRAGThreadId || null,
             conversation_id: window.currentRAGConversationId || (typeof currentChatId === 'number' ? currentChatId : null)
           };
-          const response = await fetch('/api/rag/chat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify(body),
-            signal: controller.signal
-          });
-          clearTimeout(timeoutId);
+          const sentAt = Date.now();
+          let response = null;
+          let data = null;
+          try {
+            response = await fetch('/api/rag/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify(body),
+              signal: controller.signal
+            });
+            if (response.ok) data = await response.json();
+          } catch (networkError) {
+            data = await recoverLostChatAnswer(body.thread_id, message, sentAt);
+            if (!data) throw networkError;
+            response = { ok: true };
+          } finally {
+            clearTimeout(timeoutId);
+          }
 
           if (!response.ok) {
             const err = await response.json().catch(function() { return {}; });
@@ -6267,7 +6316,6 @@ Last Updated: ${new Date().toLocaleDateString()}`;
             addAssistantMessage('Error: ' + (err.error || 'Failed to get response from the server.'));
             return;
           }
-          const data = await response.json();
           // If the user has since switched away from the chat this request was
           // sent for, don't let a late-arriving answer land in whatever chat is
           // now open, and don't let it overwrite currentRAGThreadId/currentLessonMarkdown
@@ -6316,10 +6364,13 @@ Last Updated: ${new Date().toLocaleDateString()}`;
           }
         } catch (e) {
           if (currentChatId === requestChatId) {
-            const isAbort = e && (e.name === 'AbortError' || e.message === 'The user aborted a request.');
-            addAssistantMessage(isAbort
-              ? 'Error: Request timed out. Please try again.'
-              : 'Error: ' + (e.message || 'Network error. Please try again.'));
+            console.error('Chat request failed', e);
+            addAssistantMessage('The connection was lost before the answer arrived. '
+              + 'Please check your internet and send your message again.');
+            if (!input.value.trim()) {
+              input.value = message;
+              autoResizeTextarea(input);
+            }
           }
         } finally {
           window.teacherChatRequestInFlight = false;

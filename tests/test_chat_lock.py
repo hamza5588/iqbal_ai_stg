@@ -107,7 +107,7 @@ class TestRoutesWiredToChatLock:
     def test_rag_routes_imports_chat_lock(self):
         import app.routes.rag_routes as rag_routes
         src = inspect.getsource(rag_routes)
-        assert "from app.utils.chat_lock import acquire_chat_lock, release_chat_lock" in src
+        assert "from app.utils.chat_lock import acquire_chat_lock, is_chat_locked, release_chat_lock" in src
         assert "acquire_chat_lock(thread_id, lock_wait_seconds)" in src
         assert "release_chat_lock(chat_lock_handle)" in src
         # The old in-process-only mechanism must be gone, not just unused.

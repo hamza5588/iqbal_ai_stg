@@ -20,7 +20,7 @@ from app.utils.rag_service import (
     _substitute_rag_system_placeholders,
 )
 from app.utils.groq_rate_limit import GroqRateLimitError, GroqBusyError
-from app.utils.chat_lock import acquire_chat_lock, release_chat_lock
+from app.utils.chat_lock import acquire_chat_lock, is_chat_locked, release_chat_lock
 from app.utils.db import get_db
 from app.models.database_models import RAGThread, RAGPrompt, UserDocument, RAGChunk, RAGHeading
 from app.services.chat_service import ChatService
@@ -937,6 +937,48 @@ def chat_progress(thread_id):
 
     from app.utils.chat_progress import get_progress
     return jsonify(get_progress(thread_id))
+
+
+@bp.route('/chat-last-turn/<thread_id>', methods=['GET'])
+@login_required
+def chat_last_turn(thread_id):
+    """
+    Newest saved question and answer of a thread, for a browser that lost its connection
+    while POST /chat was running: the turn still finishes and is saved, only the response is
+    lost. `age_seconds` is measured on the server so the browser's clock does not matter.
+    """
+    user_id = session['user_id']
+    # Read before the messages: the answer is saved before the lock is released, so
+    # "not in progress" always means the answer below is final.
+    in_progress = is_chat_locked(thread_id)
+    db = get_db()
+    conv_match = re.match(rf'user_{int(user_id)}_conv_(\d+)', thread_id)
+    owns_thread = db.query(RAGThread).filter_by(thread_id=thread_id, user_id=user_id).first()
+    if not owns_thread or not conv_match:
+        return jsonify({'error': 'Chat not found.'}), 404
+
+    from app.models.database_models import ChatHistory, Conversation
+    conversation_id = int(conv_match.group(1))
+    rows = (
+        db.query(ChatHistory)
+        .join(Conversation, Conversation.id == ChatHistory.conversation_id)
+        .filter(ChatHistory.conversation_id == conversation_id, Conversation.user_id == user_id)
+        .order_by(ChatHistory.id.desc())
+        .limit(2)
+        .all()
+    )
+    result = {'in_progress': in_progress, 'turn': None}
+    if len(rows) == 2 and rows[0].role == 'bot' and rows[1].role == 'user' and rows[1].created_at:
+        reply = rows[0].message
+        result['turn'] = {
+            'question': rows[1].message,
+            'age_seconds': max(0.0, (datetime.utcnow() - rows[1].created_at).total_seconds()),
+            'message': reply,
+            'thread_id': thread_id,
+            'conversation_id': conversation_id,
+            'lesson_finalized': reply.strip() == LESSON_FINALIZED_REPLY,
+        }
+    return jsonify(result)
 
 
 @bp.route('/chat', methods=['POST'])
