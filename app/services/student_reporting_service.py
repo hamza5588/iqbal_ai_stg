@@ -176,10 +176,15 @@ def reporting_options(db, cohort_value) -> dict:
     classifications = {row.assessment_id: row for row in db.query(AssessmentReportClassification).filter_by(cohort_key=cohort).all()}
     assessments = db.query(Assessment).order_by(Assessment.created_at.desc(), Assessment.id.desc()).all()
     students = db.query(User).filter(User.role == "student").order_by(func.lower(func.coalesce(User.full_name, User.username))).all()
+    with_results = {row[0] for row in db.query(AssessmentAttempt.assessment_id).join(
+        User, User.id == AssessmentAttempt.student_id
+    ).filter(
+        AssessmentAttempt.status == "submitted", AssessmentAttempt.submitted_at.isnot(None), User.role == "student"
+    ).distinct()}
     return {
         "cohort": cohort,
         "assessments": [
-            {"id": item.id, "title": item.title, "status": item.status,
+            {"id": item.id, "title": item.title, "status": item.status, "has_results": item.id in with_results,
              "test_type": classifications[item.id].test_type if item.id in classifications else None,
              "followup_order": classifications[item.id].followup_order if item.id in classifications else None}
             for item in assessments
@@ -384,11 +389,34 @@ def _automatic_test_types(db, rows) -> dict[tuple[int, int], str]:
     return result
 
 
+def _automatic_quiz_types(db, rows) -> dict[int, str]:
+    """assessment_id -> one type per unmarked test for the Excel report.
+
+    The report makes one file per quiz, so a quiz is Baseline only when it was the first test for most
+    of the students who ever took it. Dates and student filters do not change the answer.
+    """
+    unmarked = {assessment.id for _, assessment, _, classification in rows if classification is None}
+    if not unmarked:
+        return {}
+    takers = db.query(AssessmentAttempt, Assessment, User).join(
+        Assessment, Assessment.id == AssessmentAttempt.assessment_id
+    ).join(User, User.id == AssessmentAttempt.student_id).filter(
+        AssessmentAttempt.assessment_id.in_(unmarked),
+        AssessmentAttempt.status == "submitted",
+        AssessmentAttempt.submitted_at.isnot(None),
+        User.role == "student",
+    ).all()
+    votes = defaultdict(list)
+    for (_, assessment_id), kind in _automatic_test_types(db, [(*row, None) for row in takers]).items():
+        votes[assessment_id].append(kind == "Baseline")
+    return {key: "Baseline" if sum(first) * 2 > len(first) else "FollowUp" for key, first in votes.items()}
+
+
 def build_report(db, filters, *, live_analytics: bool = False) -> dict:
     """Results of the submitted attempts in a date window.
 
     ``live_analytics`` is the Analytics page reading the database directly. It differs from the
-    Excel report in three ways: unmarked tests are typed automatically, a test counts on the day it
+    Excel report in three ways: unmarked tests are typed per student, a test counts on the day it
     was taken whenever it was created, and the per-quiz learning time is skipped (the page gets
     learning time per day instead).
     """
@@ -446,6 +474,14 @@ def build_report(db, filters, *, live_analytics: bool = False) -> dict:
             (attempt, assessment, student, SimpleNamespace(test_type=types[(student.id, assessment.id)]))
             for attempt, assessment, student, _ in raw_candidates
         ]
+    elif cohort == "default":
+        # What the admin marked wins; every other test is typed here, so no setup is needed.
+        quiz_types = _automatic_quiz_types(db, raw_candidates)
+        raw_candidates = [
+            row if row[3] is not None else (*row[:3], SimpleNamespace(test_type=quiz_types[row[1].id]))
+            for row in raw_candidates
+        ]
+        unclassified_count = 0
     candidates = [
         row for row in raw_candidates
         if row[3] is not None and (

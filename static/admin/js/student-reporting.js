@@ -25,7 +25,7 @@
   function renderClassifications(assessments) {
     document.getElementById('sr-classification-tbody').innerHTML = assessments.length ? assessments.map(item => {
       const id = item.id;
-      return '<tr><td>' + esc(item.title) + ' <span class="ad-help">#' + id + '</span></td><td><select id="sr-class-' + id + '"><option value="">Not included</option><option value="Baseline"' + (item.test_type === 'Baseline' ? ' selected' : '') + '>Baseline</option><option value="FollowUp"' + (item.test_type === 'FollowUp' ? ' selected' : '') + '>FollowUp</option></select></td><td><button class="ad-btn ad-btn-outline sr-small" type="button" onclick="studentReportsClassify(' + id + ')">Save</button></td></tr>';
+      return '<tr><td>' + esc(item.title) + ' <span class="ad-help">#' + id + '</span></td><td><select id="sr-class-' + id + '"><option value="">Automatic</option><option value="Baseline"' + (item.test_type === 'Baseline' ? ' selected' : '') + '>Baseline</option><option value="FollowUp"' + (item.test_type === 'FollowUp' ? ' selected' : '') + '>FollowUp</option></select></td><td><button class="ad-btn ad-btn-outline sr-small" type="button" onclick="studentReportsClassify(' + id + ')">Save</button></td></tr>';
     }).join('') : '<tr><td colspan="3">No assessments exist.</td></tr>';
   }
   window.loadStudentReports = async function loadStudentReports() {
@@ -37,16 +37,15 @@
       const data = await readJson(await fetch('/admin/student-reporting/options?' + query, { cache: 'no-store', headers: { Accept: 'application/json' } }));
       state.options = data;
       const assessment = document.getElementById('sr-assessment'), chosen = assessment.value;
-      const classified = data.assessments.filter(item => item.test_type);
+      const listed = data.assessments.filter(item => item.test_type || item.has_results);
       const grouped = new Map();
-      classified.forEach(item => {
-        const key = item.title + '\u0000' + item.test_type;
-        if (!grouped.has(key)) grouped.set(key, []);
-        grouped.get(key).push(item);
+      listed.forEach(item => {
+        if (!grouped.has(item.title)) grouped.set(item.title, []);
+        grouped.get(item.title).push(item);
       });
       const reportOptions = Array.from(grouped.values()).map(items => ({
         value: items.length > 1 ? 'title:' + items[0].title : String(items[0].id),
-        label: items[0].title + ' — ' + items[0].test_type + (items.length > 1 ? ' · ' + items.length + ' class tests' : ' · #' + items[0].id)
+        label: items[0].title + (items[0].test_type && items.every(item => item.test_type === items[0].test_type) ? ' — ' + items[0].test_type : '') + (items.length > 1 ? ' · ' + items.length + ' class tests' : ' · #' + items[0].id)
       }));
       assessment.innerHTML = '<option value="all">All tests created on selected date</option>' + reportOptions.map(item => '<option value="' + esc(item.value) + '">' + esc(item.label) + '</option>').join('');
       if (reportOptions.some(item => item.value === chosen)) assessment.value = chosen;

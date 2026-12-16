@@ -213,18 +213,36 @@ def test_same_named_school_assessments_can_be_selected_as_one_quiz(db):
     assert {row[1] for row in report["files"][0]["results"]} == {"one@example.com", "two@example.com"}
 
 
-def test_preview_diagnostics_explain_unclassified_attempts(db):
-    db.add_all([user(1, "admin@example.com", "admin"), user(2, "student@example.com")]); db.flush()
-    assessment, _, _ = seed_attempt(db)
+def test_unmarked_quizzes_are_reported_without_setup(db):
+    db.add_all([user(1, "admin@example.com", "admin"), *(user(i, f"s{i}@example.com") for i in (2, 3, 4))]); db.flush()
+    seed_attempt(db, 2, submitted=datetime(2026, 10, 28, 7), title="First quiz")
+    second, attempt, question = seed_attempt(db, 2, title="Second quiz")
+    for student_id in (3, 4):  # student 3 had the first quiz too, student 4 is new
+        if student_id == 3:
+            first = db.query(Assessment).filter_by(title="First quiz").one()
+            db.add(AssessmentAttempt(student_id=3, assessment_id=first.id, status="submitted", score=1, max_score=1,
+                                     started_at=datetime(2026, 10, 28, 7), submitted_at=datetime(2026, 10, 28, 8)))
+        db.add(AssessmentAttempt(student_id=student_id, assessment_id=second.id, status="submitted", score=1, max_score=1,
+                                 started_at=attempt.started_at, submitted_at=attempt.submitted_at))
     db.commit()
+    kinds = lambda report: [(item["title"], item["test_type"], len(item["results"])) for item in report["files"]]
 
-    filters = {"cohort":"default", "start":"2026-10-29", "end":"2026-10-29", "test_type":"all"}
-    unclassified = build_report(db, filters)
-    assert unclassified["diagnostics"] == {"submitted_candidates": 1, "unclassified": 1}
-    assert any("not configured" in warning for warning in unclassified["warnings"])
+    day = {"cohort": "default", "start": "2026-10-29", "end": "2026-10-29", "test_type": "all"}
+    report = build_report(db, day)
+    # One file for the quiz, although it is the new student's first one.
+    assert kinds(report) == [("Second quiz", "FollowUp", 3)]
+    assert report["diagnostics"] == {"submitted_candidates": 3, "unclassified": 0}
+    assert not any("not configured" in warning for warning in report["warnings"])
+    assert kinds(build_report(db, {**day, "student_ids": [4]})) == [("Second quiz", "FollowUp", 1)]
+    assert kinds(build_report(db, {**day, "start": "2026-10-28", "end": "2026-10-28"})) == [("First quiz", "Baseline", 2)]
+    assert {item["title"]: item["has_results"] for item in reporting_options(db, "default")["assessments"]} == {
+        "First quiz": True, "Second quiz": True}
 
-    classify_assessment(db, assessment.id, "default", "FollowUp", 1, 1); db.commit()
-    assert build_report(db, filters)["attempts"] == 1
+    # The admin's own choice wins, and other cohorts still need one.
+    classify_assessment(db, second.id, "default", "Baseline", None, 1); db.commit()
+    assert kinds(build_report(db, day)) == [("Second quiz", "Baseline", 3)]
+    pilot = build_report(db, {**day, "cohort": "pilot"})
+    assert pilot["files"] == [] and any("not configured" in warning for warning in pilot["warnings"])
 
 
 def test_report_ui_uses_simple_primary_filters_and_cache_busts_loader():
@@ -236,7 +254,7 @@ def test_report_ui_uses_simple_primary_filters_and_cache_busts_loader():
     assert "ontrolled" not in template and "sr-school" not in template
     assert "Cohort" not in primary and "Test type" not in primary and "FollowUp order" not in template
     assert 'id="sr-cohort" value="default"' in template
-    assert "student-reporting.js') }}?v=20261212sr3" in dashboard
+    assert "student-reporting.js') }}?v=20261216sr4" in dashboard
 
 
 def test_workbook_matches_admin_download_format_and_export_zips_per_quiz(db):

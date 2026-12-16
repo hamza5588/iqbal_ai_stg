@@ -40,8 +40,9 @@ def test_unmarked_tests_need_no_setup(school):
     assert payload["automatic_attempts"] == 3 and payload["first_test_day"] == "2026-11-01"
     # The type does not change with the chosen dates.
     assert types(live_analytics(school, "2026-11-09", "2026-11-09")) == {"Old diagnostic": "FollowUp"}
-    # The Excel report still only contains marked tests.
-    assert build_report(school, {"start": "2026-11-01", "end": "2026-11-09"})["files"] == []
+    # The Excel report needs no setup either and agrees with the page.
+    report = build_report(school, {"start": "2026-11-01", "end": "2026-11-09"})
+    assert types(report) == {"First quiz": "Baseline", "Quiz": "FollowUp", "Old diagnostic": "FollowUp"}
 
 
 def test_first_quiz_is_the_baseline_without_diagnostics(school):
