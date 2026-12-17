@@ -30,6 +30,7 @@ from app.utils.rag_service import (
     _substitute_rag_system_placeholders,
 )
 from app.utils.groq_rate_limit import GroqRateLimitError, GroqBusyError
+from app.utils.graph_blocks import finalize_graphs
 from app.utils.chat_lock import acquire_chat_lock, is_chat_locked, release_chat_lock
 from app.utils.chat_response_cleaning import (
     clean_user_reply,
@@ -1557,6 +1558,15 @@ def chat():
                 # Last-resort fallback to avoid blank frontend messages.
                 if not isinstance(response_content, str) or not response_content.strip():
                     response_content = ROUTE_EMPTY_FALLBACK
+
+                # Check and complete the graphs (one or several PDFs, one or several steps alike).
+                # A lesson or a fixed notice never gets a graph the model did not write.
+                if reply_kind not in ("error", "status", "acknowledgement", "clarification"):
+                    response_content = finalize_graphs(
+                        response_content,
+                        message_text(human_message),
+                        allow_added=reply_kind in ("answer", "combined", None),
+                    )
 
                 turn_status = _verified_turn_status(reply_kind, response_content)
                 if turn_status is None and response_content.strip() in (ERROR_TEXTS["empty_reply"], ROUTE_EMPTY_FALLBACK):

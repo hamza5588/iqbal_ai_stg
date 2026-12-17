@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 from app.utils.db import get_db
 from app.utils.encryption import decrypt_api_key
 from app.utils.chat_progress import set_progress as _set_chat_progress
+from app.utils.graph_blocks import GRAPH_PROMPT, graph_requested, strip_graph_blocks
 from app.utils.question_lookup import find_question_chunks, requested_question_numbers
 from app.utils.chat_messages import (
     get_error_code as _get_error_code,
@@ -5092,7 +5093,8 @@ def update_lesson_tool(full_lesson_text: str, thread_id: str) -> str:
         result["reason"] = "No active document thread to update a lesson for."
         return json.dumps(result)
 
-    content = (full_lesson_text or "").strip()
+    # Lessons are also exported to Word / PowerPoint, which cannot draw a graph block.
+    content = strip_graph_blocks((full_lesson_text or "").strip())
     if not content:
         result["reason"] = "No lesson content was provided to save."
         return json.dumps(result)
@@ -7788,6 +7790,12 @@ def _chat_build_system_message(
             + "\n\n## Chat workspace (what exists in this chat)\n" + workspace_card
             + "\n" + _WORKSPACE_CARD_NOTE
         )
+
+    # Only on turns about graphs: the rules cost tokens on every other turn.
+    if router_output.intent not in ("lesson_generation", "lesson_modification", "lesson_save") and (
+        graph_requested(original_request, query_request)
+    ):
+        system_message = SystemMessage(content=system_message.content + "\n\n" + GRAPH_PROMPT)
 
     if router_output.intent == "meta_conversation":
         meta_conversation_active = True
@@ -11005,6 +11013,7 @@ def _persist_finalized_lesson_static(thread_id_str: str, response_content: str) 
     """
     if not thread_id_str or not (response_content or "").strip():
         return False
+    response_content = strip_graph_blocks(response_content)
     title = _parse_lesson_title_from_content(response_content)
     try:
         db = get_db()

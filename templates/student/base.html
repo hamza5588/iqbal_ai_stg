@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/ui-scale.css') }}?v=me1209">
 
   {% include 'partials/platform_theme_head.html' %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='teacher/css/markdown-styles.css') }}?v=me1209" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='teacher/css/markdown-styles.css') }}?v=20261217graph1" />
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/js/all.min.js"></script>
   <script src="{{ url_for('static', filename='js/in-app-confirm.js') }}?v=me1209"></script>
@@ -20,7 +20,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   {# Lesson content / lesson chat formatting pipeline (same as the old student page). #}
-  <script src="{{ url_for('static', filename='teacher/js/chat-response-formatter.js') }}?v=20261122dollar1-me1209"></script>
+  <script src="{{ url_for('static', filename='teacher/js/graph-renderer.js') }}?v=20261217graph1"></script>
+  <script src="{{ url_for('static', filename='teacher/js/chat-response-formatter.js') }}?v=20261217graph1"></script>
   <script src="{{ url_for('static', filename='teacher/js/markdown-parser.js') }}?v=me1209"></script>
   <script src="{{ url_for('static', filename='teacher/js/backend-formatter.js') }}?v=me1209"></script>
   <script src="{{ url_for('static', filename='teacher/js/markdown-examples.js') }}?v=me1209"></script>
@@ -91,11 +92,11 @@
 
   {# Order: shell helpers (escapeHtml, toasts) → shared LMS core/panels → student LMS flows → screen modules. #}
   <script src="{{ url_for('static', filename='student/js/student-shell.js') }}?v=20261216nodiag1"></script>
-  <script src="{{ url_for('static', filename='lms/lms-core.js') }}?v=20261215blank1"></script>
+  <script src="{{ url_for('static', filename='lms/lms-core.js') }}?v=20261217graph1"></script>
   <script src="{{ url_for('static', filename='lms/lms-exam-security.js') }}?v=20261125tablock"></script>
   <script src="{{ url_for('static', filename='lms/lms-panels.js') }}?v=20261216nodiag1"></script>
   <script src="{{ url_for('static', filename='lms/lms-deficiency-chat.js') }}?v=20261216bank1"></script>
-  <script src="{{ url_for('static', filename='student/js/student-quiz.js') }}?v=20261216nodiag1"></script>
+  <script src="{{ url_for('static', filename='student/js/student-quiz.js') }}?v=20261217graph1"></script>
   <script src="{{ url_for('static', filename='student/js/student-lessons.js') }}"></script>
   <script src="{{ url_for('static', filename='student/js/student-learning-path.js') }}?v=20261216nodiag1"></script>
   <script src="{{ url_for('static', filename='student/js/student-classes.js') }}"></script>

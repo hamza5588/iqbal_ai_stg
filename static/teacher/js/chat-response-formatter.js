@@ -400,6 +400,15 @@
     var text = rawText.trim();
     if (!text) return '';
 
+    // Graph blocks are data, not markdown: take them out first, put the drawings back last.
+    var graphs = [];
+    text = text.replace(/```[ \t]*graph[ \t]*\r?\n([\s\S]*?)```/gi, function (_full, body) {
+      var box = global.IqGraph ? global.IqGraph.placeholder(body.trim()) : '';
+      if (!box) return '';
+      graphs.push(box);
+      return '\n\nzzIQGRAPH' + (graphs.length - 1) + 'zz\n\n';
+    });
+
     text = decodeHtmlEntities(text);
     text = stripLessonFinalizationFields(text);
     text = convertBareBracketMathToLatex(text);
@@ -451,6 +460,11 @@
         console.warn('DOMPurify.sanitize failed:', e);
       }
     }
+    // After sanitizing: the box is built by graph-renderer.js with textContent / setAttribute only.
+    graphs.forEach(function (box, i) {
+      var mark = 'zzIQGRAPH' + i + 'zz';
+      html = html.split('<p>' + mark + '</p>').join(box).split(mark).join(box);
+    });
     return html;
   }
 
@@ -542,6 +556,9 @@
         });
       }
 
+      typesetPromise = typesetPromise.then(function () {
+        return global.IqGraph ? global.IqGraph.render(containerElement) : null;
+      });
       return typesetPromise.then(_settleLayout);
     } catch (e) {
       console.warn('processRenderedContent failed:', e);

@@ -539,3 +539,24 @@ html.dark .lms-math-content em,
 .dark .lms-math-content em {
   color: #cbd5e1 !important;
 }
+
+/* Graphs in chat answers (graph-renderer.js) */
+.iq-graph {
+  margin: 12px 0;
+  padding: 10px 12px 12px;
+  box-sizing: border-box;
+  width: min(520px, 78vw); /* not a percentage: the chat bubble takes its width from its content */
+  max-width: 100%;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  color: #111827;
+}
+.iq-graph-title { font-weight: 600; margin-bottom: 2px; }
+.iq-graph-legend { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.iq-graph-board { width: 100%; aspect-ratio: 4 / 3; position: relative; overflow: hidden; }
+.iq-graph-failed .iq-graph-board { display: none; }
+
+/* Figure printed with a quiz question */
+.lms-q-figure { display: block; margin: 10px 0; }
+.lms-q-figure img { display: block; max-width: min(100%, 560px); max-height: 420px; width: auto; height: auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 6px; }

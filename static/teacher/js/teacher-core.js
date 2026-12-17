@@ -5589,6 +5589,12 @@ Last Updated: ${new Date().toLocaleDateString()}`;
       // Attach a Listen/Copy actions row to every assistant message bubble, regardless of which
       // code path rendered it (welcome message, addAssistantMessage, loadChat, etc.) — avoids
       // having to touch every individual render call site.
+      function messageTextOf(el) {
+        // Axis numbers and point labels of a drawn graph are not part of the answer's text.
+        if (window.IqGraph) return window.IqGraph.textWithoutGraphs(el);
+        return el.innerText || el.textContent || '';
+      }
+
       function attachMessageActionsIfMissing(msgEl) {
         if (!msgEl || !msgEl.classList || !msgEl.classList.contains('assistant')) return;
         const contentEl = msgEl.querySelector('.chat-message-content');
@@ -5602,7 +5608,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         listenBtn.className = 'msg-action-listen';
         listenBtn.innerHTML = '<i class="fas fa-volume-up"></i><span>Listen</span>';
         listenBtn.addEventListener('click', function () {
-          const text = (contentEl.innerText || contentEl.textContent || '').replace(/\s+/g, ' ').trim();
+          const text = messageTextOf(contentEl).replace(/\s+/g, ' ').trim();
           playMessageAudio(listenBtn, text);
         });
 
@@ -5611,7 +5617,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         copyBtn.className = 'msg-action-copy';
         copyBtn.innerHTML = '<i class="fas fa-copy"></i><span>Copy</span>';
         copyBtn.addEventListener('click', function () {
-          const text = (contentEl.innerText || contentEl.textContent || '').trim();
+          const text = messageTextOf(contentEl).trim();
           copyMessageText(copyBtn, text);
         });
 
