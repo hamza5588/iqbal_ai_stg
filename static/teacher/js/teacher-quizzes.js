@@ -211,7 +211,8 @@
         return '<div class="td-mcq-opt' + (ok ? ' correct' : '') + '"><i class="' + (ok ? 'fas fa-circle-dot' : 'far fa-circle') + '"></i><span>' + label + ') ' + text + '</span></div>';
       }).join('');
       var stemHtml = typeof window._lmsFmtText === 'function' ? window._lmsFmtText(stem, true) : U.esc(stem);
-      return '<div class="td-mcq"><div class="td-mcq-q"><b>Q' + (idx + 1) + '.</b> ' + stemHtml + '</div>' + opts + '</div>';
+      return '<div class="td-mcq"><div class="td-mcq-q"><b>Q' + (idx + 1) + '.</b> ' + stemHtml + '</div>' +
+        (typeof window.lmsQuestionFigures === 'function' ? window.lmsQuestionFigures(q) : '') + opts + '</div>';
     }).join('') + '</div>';
   }
 

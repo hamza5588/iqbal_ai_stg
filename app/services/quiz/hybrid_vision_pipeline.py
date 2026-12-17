@@ -1247,6 +1247,12 @@ Never merge options.
 
 Never invent missing options.
 
+If the options of a question are PICTURES (for example four
+graphs labelled A-D) and have no text, still return all four
+options, with the texts "Graph A", "Graph B", "Graph C" and
+"Graph D". Keep a question that refers to a graph or figure;
+transcribe its stem only and do not describe the picture.
+
 If the PDF shows four options, you MUST return four options.
 Returning only A/B when C/D are visible (including on the next
 page in this batch) is an extraction error.

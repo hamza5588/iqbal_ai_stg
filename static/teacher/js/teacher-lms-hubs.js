@@ -806,6 +806,7 @@
             ) + '</div>' +
             '<button type="button" class="lms-btn lms-btn-ghost lms-q-edit-toggle" data-qid="' + qid + '">Edit with AI</button>' +
           '</div>' +
+          (typeof window.lmsQuestionFigures === 'function' ? window.lmsQuestionFigures(q, true) : '') +
           '<div class="lms-preview-opts">' + opts + '</div>' +
           '<div class="lms-q-edit-panel lms-q-ai-panel" data-qid="' + qid + '" hidden>' +
             '<p class="lms-q-ai-hint">Describe the fix in plain English (same as Target PDF bank). No math keyboard.</p>' +
@@ -1025,6 +1026,22 @@
               var aiBox = panelT.querySelector('.lms-q-ai-instruction');
               if (aiBox) aiBox.focus();
             }
+          }
+          return;
+        }
+        var removeFigure = t.closest && t.closest('.lms-q-figure-remove');
+        if (removeFigure) {
+          var quizId = root._lmsAssessmentId || _lmsCurrentAssessmentId;
+          if (!quizId) return;
+          removeFigure.disabled = true;
+          try {
+            var gone = await fetch('/api/lms/quizzes/' + quizId + '/questions/' + removeFigure.getAttribute('data-qid') +
+              '/figures/' + removeFigure.getAttribute('data-figure'), { method: 'DELETE', credentials: 'include' });
+            if (!gone.ok) throw new Error('The picture could not be removed');
+            await lmsRenderQuizEditor(root, quizId);
+          } catch (err) {
+            removeFigure.disabled = false;
+            if (typeof lmsShowToast === 'function') lmsShowToast(err.message);
           }
           return;
         }

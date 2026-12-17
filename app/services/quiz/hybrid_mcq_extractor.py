@@ -10,16 +10,23 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 
 from app.services.quiz import hybrid_vision_pipeline as vision
+from app.services.quiz.figure_extractor import extract_question_figures, refers_to_figure
 from app.services.quiz.math_text import recover_fields
 from app.services.quiz.models import MCQOption, MCQQuestion
 
 logger = logging.getLogger(__name__)
+
+# What a model writes for an answer choice that is only a picture.
+_PICTURE_OPTION_RE = re.compile(
+    r"^(?:[A-D]?|[\[(].*[\])]|(?:option|graph|figure|image|picture|diagram|curve|parabola)\b.*)$", re.I | re.S
+)
 
 
 def hybrid_vision_enabled() -> bool:
@@ -132,6 +139,27 @@ def vision_mcq_to_question(mcq) -> Optional[MCQQuestion]:
 persor_mcq_to_question = vision_mcq_to_question
 
 
+def _question_figures(pdf_bytes: bytes, raw_questions: list, warnings: List[str]) -> Dict[int, list]:
+    """Pictures per question number. A failure here never costs the teacher the quiz."""
+    stems = {q.question_no: q.question or "" for q in raw_questions}
+    try:
+        figures = extract_question_figures(pdf_bytes, stems, warnings)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Figure extraction failed: %s", exc)
+        warnings.append("Graphs and figures could not be read from this PDF; check the questions that need one.")
+        return {}
+    for raw in raw_questions:
+        if not any(f.holds_options for f in figures.get(raw.question_no, [])):
+            continue
+        # The choices are in the picture: name them, or the question is dropped for empty options.
+        texts = {(o.label or "").strip().upper()[:1]: (o.text or "").strip() for o in raw.options}
+        if all(_PICTURE_OPTION_RE.match(texts.get(label, "")) for label in "ABCD"):
+            raw.options = [vision.MCQOption(label=label, text=f"Graph {label}") for label in "ABCD"]
+    if figures:
+        logger.info("Figures found for question(s): %s", ", ".join(map(str, sorted(figures))))
+    return figures
+
+
 def extract_mcqs_hybrid_vision(
     pdf_bytes: bytes,
     *,
@@ -166,6 +194,7 @@ def extract_mcqs_hybrid_vision(
 
         _progress("extract", 70, "Hybrid vision: Qwen analyzing text + page images...")
         result = vision.extract_mcqs(temp_path)
+        _progress("extract", 76, "Cutting out graphs and figures...")
     finally:
         try:
             os.unlink(temp_path)
@@ -175,6 +204,8 @@ def extract_mcqs_hybrid_vision(
     warnings: List[str] = [
         f"Extractor: hybrid_vision ({vision.resolve_vision_model()})",
     ]
+
+    figures = _question_figures(pdf_bytes, list(getattr(result, "questions", None) or []), warnings)
 
     questions: List[MCQQuestion] = []
     source_numbers: List[int] = []
@@ -198,6 +229,9 @@ def extract_mcqs_hybrid_vision(
             else:
                 warnings.append(f"Q{qno}: skipped (incomplete options/answer)")
             continue
+        mapped._figures = figures.get(qno, [])
+        if not mapped._figures and refers_to_figure(getattr(raw, "question", "")):
+            warnings.append(f"Q{qno}: mentions a graph or figure, but no picture was found for it.")
         questions.append(mapped)
         try:
             source_numbers.append(int(getattr(raw, "question_no")))

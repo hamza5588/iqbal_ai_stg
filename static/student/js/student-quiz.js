@@ -404,6 +404,7 @@
           '<div class="lms-qz-card">' +
             '<div class="sd-q-label">Question ' + (idx + 1) + '</div>' +
             '<div class="sd-q-text lms-quiz-stem">' + fmtQuestion(q) + '</div>' +
+            (typeof lmsQuestionFigures === 'function' ? lmsQuestionFigures(q) : '') +
             '<div class="lms-qz-options">' + opts + '</div>' +
           '</div>' +
           '<div class="sd-q-nav"><button type="button" class="sd-btn sd-btn-outline" onclick="prevLmsQuizQuestion()"' + (idx > 0 ? '' : ' disabled') + '><i class="fas fa-chevron-left"></i> Previous</button>' +

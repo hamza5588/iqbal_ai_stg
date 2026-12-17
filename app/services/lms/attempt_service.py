@@ -7,10 +7,13 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
+from sqlalchemy.orm import selectinload
+
 from app.models.lms_models import AssessmentAttempt, AttemptAnswer, Question, StudentProfile
 from app.services.lms.assessment_service import get_assessment
 from app.services.lms.exceptions import LMSNotFoundError, LMSValidationError, UnansweredQuestionsError
 from app.services.lms.mcq_utils import options_from_json
+from app.services.lms.question_figures import figures_payload
 from app.utils.db import get_db
 
 logger = logging.getLogger(__name__)
@@ -460,7 +463,10 @@ def get_delivery_questions(attempt_id: int) -> List[dict]:
 
     db = get_db()
     q_ids = attempt_question_ids(attempt)
-    q_rows = {r.id: r for r in db.query(Question).filter(Question.id.in_(q_ids)).all()}
+    q_rows = {
+        r.id: r
+        for r in db.query(Question).options(selectinload(Question.figures)).filter(Question.id.in_(q_ids)).all()
+    }
     result = []
     for sort_order, qid in enumerate(q_ids):
         q = q_rows.get(qid)
@@ -485,6 +491,7 @@ def get_delivery_questions(attempt_id: int) -> List[dict]:
                 "question_text": q_text or q.question_text,
                 "question_latex": q_latex,
                 "question_render": student_render(q_text, q_latex, inline=False),
+                "figures": figures_payload(q),
                 "options": safe_opts,
                 "sort_order": sort_order,
                 "difficulty": q.difficulty,

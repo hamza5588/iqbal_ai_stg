@@ -11,9 +11,10 @@ from sqlalchemy import (
     CheckConstraint,
     UniqueConstraint,
     Index,
+    LargeBinary,
     func,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 from datetime import datetime
 
 from app.models.database_models import Base
@@ -120,6 +121,9 @@ class Question(Base):
     )
 
     topic = relationship("Topic")
+    figures = relationship(
+        "QuestionFigure", order_by="QuestionFigure.sort_order", cascade="all, delete-orphan", passive_deletes=True
+    )
 
     __table_args__ = (
         CheckConstraint(
@@ -135,6 +139,26 @@ class Question(Base):
             name="check_correct_option_index",
         ),
     )
+
+
+class QuestionFigure(Base):
+    """A graph or diagram printed with a question, cut out of its PDF.
+
+    Kept in the database, not on disk: the web and Celery containers share only the database.
+    """
+
+    __tablename__ = "question_figures"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    question_id = Column(Integer, ForeignKey("questions.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Random part of the picture's address, so pictures of unseen quizzes cannot be listed by number.
+    public_key = Column(String(32), nullable=False, unique=True, index=True)
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    source_page = Column(Integer, nullable=True)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+    png = deferred(Column(LargeBinary, nullable=False))
+    created_at = Column(DateTime, default=datetime.utcnow, server_default=func.now())
 
 
 class SchoolClass(Base):

@@ -15,6 +15,7 @@ from app.services.lms import (
     performance_service,
     practice_service,
     question_bank_service,
+    question_figures,
     student_profile_service,
     tutor_service,
 )
@@ -640,6 +641,37 @@ def update_quiz_question(quiz_id: int, question_id: int):
         return json_success(question_bank_service.question_to_dict(updated))
     except LMSValidationError as e:
         return json_error(str(e), code="validation_error")
+    except LMSNotFoundError as e:
+        return json_error(str(e), code="not_found", status=404)
+
+
+@bp.route("/question-figures/<string:public_key>.png", methods=["GET"])
+@login_required
+def question_figure(public_key: str):
+    """A question's graph or diagram. The random key is only given out with the question itself."""
+    png = question_figures.figure_png(public_key)
+    if png is None:
+        return json_error("Picture not found", code="not_found", status=404)
+    response = Response(png, mimetype="image/png")
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return response
+
+
+@bp.route("/quizzes/<int:quiz_id>/questions/<int:question_id>/figures/<int:figure_id>", methods=["DELETE"])
+@login_required
+def delete_quiz_question_figure(quiz_id: int, question_id: int, figure_id: int):
+    """Teacher removes a picture that was cut out wrongly."""
+    denied = _require_permission(Permissions.CREATE_QUIZ)
+    if denied:
+        return denied
+    denied, assessment = _require_assessment_owner(quiz_id)
+    if denied:
+        return denied
+    if question_id not in {aq.question_id for aq in assessment.questions}:
+        return json_error("Question is not on this quiz", code="not_found", status=404)
+    try:
+        question_figures.delete_figure(question_id, figure_id)
+        return json_success(question_bank_service.question_to_dict(question_bank_service.get_question(question_id)))
     except LMSNotFoundError as e:
         return json_error(str(e), code="not_found", status=404)
 

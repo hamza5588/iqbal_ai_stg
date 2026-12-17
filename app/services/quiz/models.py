@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from app.services.lms.mcq_utils import (
     is_broken_math_blob,
@@ -92,6 +92,9 @@ class MCQQuestion(BaseModel):
     # Printed per-question metadata (DIL papers: "Cognitive Level: X | Difficulty: Y").
     cognitive_level: Optional[str] = Field(None, description="Cognitive level printed on the paper; omit when absent")
     printed_difficulty: Optional[str] = Field(None, description="Difficulty label exactly as printed; omit when absent")
+    # Pictures cut out of the PDF (figure_extractor.QuestionFigure). Private, so the JSON schema
+    # sent to the model stays as it was; model_copy() keeps it.
+    _figures: list = PrivateAttr(default_factory=list)
     conversion_confidence: float = Field(default=0.85, ge=0.0, le=1.0)
     preserve_option_order: bool = Field(
         default=False,

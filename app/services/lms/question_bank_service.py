@@ -13,6 +13,7 @@ from app.services.lms.mcq_utils import (
     pick_display_fields,
     validate_mcq,
 )
+from app.services.lms.question_figures import figures_payload
 from app.utils.db import get_db
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ def _serialize_question(q: Question) -> dict:
         "topic_id": q.topic_id,
         "question_text": q_text or q.question_text,
         "question_latex": q_latex,
+        "figures": figures_payload(q),
         "options": opts,
         "correct_option_index": q.correct_option_index,
         "correct_answer_raw": q.correct_answer_raw,

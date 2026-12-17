@@ -1448,6 +1448,21 @@
   }
   global.lmsQuestionText = questionText;
 
+  /** Graphs / diagrams printed with a question (cut out of the quiz PDF). */
+  function questionFigures(q, removable) {
+    var figures = (q && Array.isArray(q.figures)) ? q.figures : [];
+    return figures.map(function (f) {
+      var url = String((f && f.url) || '');
+      if (!/^\/api\/lms\/question-figures\/[0-9a-f]{32}\.png$/.test(url)) return '';
+      return '<span class="lms-q-figure"><img src="' + url + '" width="' + (parseInt(f.width, 10) || '') +
+        '" height="' + (parseInt(f.height, 10) || '') + '" alt="Figure for this question" draggable="false">' +
+        (removable ? '<button type="button" class="lms-btn lms-btn-ghost lms-q-figure-remove" data-qid="' +
+          parseInt(q.id, 10) + '" data-figure="' + parseInt(f.id, 10) + '">Remove picture</button>' : '') +
+        '</span>';
+    }).join('');
+  }
+  global.lmsQuestionFigures = questionFigures;
+
   /** Rich HTML for LMS questions, options, and tutor replies (same pipeline as main chatbot). */
   function formatRichText(raw, opts) {
     opts = opts || {};

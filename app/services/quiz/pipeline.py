@@ -6,9 +6,10 @@ import logging
 import re
 from typing import Callable, List, Optional
 
-from app.models.lms_models import AssessmentQuestion, Question, QuizPdfSource
+from app.models.lms_models import AssessmentQuestion, Question, QuestionFigure, QuizPdfSource
 from app.services.lms import assessment_service, question_bank_service
 from app.services.lms.exceptions import LMSValidationError
+from app.services.lms.question_figures import save_figures
 from app.services.quiz.assessment_doc_validation import (
     AssessmentDocValidationError,
     assert_topic_or_key_area_available,
@@ -253,6 +254,9 @@ def _discard_saved_questions(question_ids: List[int]) -> None:
         db.query(AssessmentQuestion).filter(
             AssessmentQuestion.question_id.in_(question_ids)
         ).delete(synchronize_session=False)
+        db.query(QuestionFigure).filter(
+            QuestionFigure.question_id.in_(question_ids)
+        ).delete(synchronize_session=False)
         db.query(Question).filter(Question.id.in_(question_ids)).delete(synchronize_session=False)
         db.commit()
     except Exception:  # noqa: BLE001 - the save error is the one to report
@@ -485,6 +489,7 @@ def run_pdf_quiz_pipeline(
                     **fields,
                 )
                 created_ids.append(q.id)
+                save_figures(q.id, mcq._figures)
                 confidences.append(fields.get("extraction_confidence") or 0.85)
                 category = category_labels[idx]
                 question_concepts[str(q.id)] = category

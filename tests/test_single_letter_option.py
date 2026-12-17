@@ -84,11 +84,11 @@ def test_failed_save_removes_its_questions(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from app.models.lms_models import AssessmentQuestion, Question
+    from app.models.lms_models import AssessmentQuestion, Question, QuestionFigure
     from app.services.quiz import pipeline
 
     engine = create_engine("sqlite://")
-    for model in (Question, AssessmentQuestion):
+    for model in (Question, AssessmentQuestion, QuestionFigure):
         model.__table__.create(engine)
     db = sessionmaker(bind=engine)()
     rows = [
