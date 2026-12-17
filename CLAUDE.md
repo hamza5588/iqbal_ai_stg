@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Three organizations are deployed from three branches. The rules for checking the other branches after each change are here:
+
+@AGENTS.md
+
 ## Project Overview
 
 IqbalAI is an AI-powered education platform built with Flask. It supports multi-provider LLMs, a production-grade RAG pipeline for PDF ingestion, LangGraph-based lesson Q&A, and a full RBAC system with three roles (Student, Teacher, Admin).

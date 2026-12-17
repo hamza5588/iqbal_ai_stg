@@ -1,0 +1,12 @@
+#!/bin/sh
+# Reminder after a commit on an organization's branch. Never blocks or changes anything.
+case "$(git symbolic-ref --quiet --short HEAD)" in
+    modernage|feature/subtopic-learning-system|feature/chat-workspace-lessons) ;;
+    *) exit 0 ;;
+esac
+# Ports are already the answer to this question.
+git log -1 --format=%B | grep -q '^(cherry picked from commit ' && exit 0
+echo "--- Other organizations' branches ---"
+sh "$(git rev-parse --show-toplevel)/.githooks/branch-check.sh" HEAD
+echo "Agent: follow AGENTS.md - check the NOT there branches and ask the user before porting."
+exit 0
