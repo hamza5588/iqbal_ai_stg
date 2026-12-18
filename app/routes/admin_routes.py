@@ -31,8 +31,10 @@ from app.utils.rag_service import (
     DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF,
     RAG_SYSTEM_SETTING_KEY_NO_PDF,
     RAG_SYSTEM_SETTING_KEY_WITH_PDF,
+    RAG_SUBJECT_TOOL_INSTRUCTIONS,
     _answer_quality_gate_enabled,
 )
+from app.utils import subject_prompts
 from sqlalchemy import or_, func, desc, cast, Date
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -707,39 +709,119 @@ def _upsert_or_delete_system_text(db, key: str, value: str, user_id: int, descri
         )
 
 
+# Admin prompt fields: (request/response field, setting base key, label). Mathematics is the
+# default subject and keeps both of its fields exactly as before subjects existed. Every other
+# subject has only its own teaching prompt for PDF chat; the tool instructions are added to it in
+# code (RAG_SUBJECT_TOOL_INSTRUCTIONS), and without one it uses the Mathematics prompt.
+_MATH_PROMPT_FIELDS = (
+    ("prompt_with_pdf", RAG_SYSTEM_SETTING_KEY_WITH_PDF, "When a PDF is uploaded"),
+    ("prompt_no_pdf", RAG_SYSTEM_SETTING_KEY_NO_PDF, "When no PDF is uploaded"),
+)
+_SUBJECT_PROMPT_FIELDS = (
+    ("prompt_with_pdf", RAG_SYSTEM_SETTING_KEY_WITH_PDF, "Teaching prompt"),
+)
+_RAG_PROMPT_DEFAULTS = {
+    "prompt_with_pdf": DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF,
+    "prompt_no_pdf": DEFAULT_RAG_CHAT_SYSTEM_BODY_NO_PDF,
+}
+
+
+def _rag_prompt_fields(subject: str):
+    return _MATH_PROMPT_FIELDS if subject == subject_prompts.FALLBACK_SUBJECT else _SUBJECT_PROMPT_FIELDS
+
+
+def _rag_prompt_max_tokens(subject: str, limits) -> int:
+    """Admin text budget. A subject's own prompt also carries the code-owned tool block."""
+    max_tok = limits["max_system_body_tokens_estimated"]
+    if subject != subject_prompts.FALLBACK_SUBJECT:
+        max_tok -= _estimate_tokens_rough(RAG_SUBJECT_TOOL_INSTRUCTIONS)
+    return max(0, max_tok)
+
+
+def _rag_prompt_subject(raw):
+    """(subject, error). A missing subject means Mathematics (older clients sent none)."""
+    if raw is None or str(raw).strip() == "":
+        return subject_prompts.FALLBACK_SUBJECT, None
+    subject = subject_prompts.normalize_subject(raw)
+    if not subject:
+        return None, f"Unknown subject: {raw}"
+    return subject, None
+
+
+def _rag_prompt_keys(base_key: str, subject: str):
+    """Setting keys one subject field is written to. Mathematics also keeps the legacy global
+    row in step, so the pre-subject code (rollback) still reads the current Mathematics prompt."""
+    keys = [subject_prompts.subject_key(base_key, subject)]
+    if subject == subject_prompts.FALLBACK_SUBJECT and base_key in subject_prompts.LEGACY_GLOBAL_KEYS:
+        keys.append(base_key)
+    return keys
+
+
+def _rag_subject_statuses(db):
+    """Per subject: 'default' (Mathematics), 'own' (has its own prompt) or 'math' (uses Mathematics)."""
+    statuses = {}
+    for value, _label in subject_prompts.SUBJECTS:
+        if value == subject_prompts.FALLBACK_SUBJECT:
+            statuses[value] = "default"
+            continue
+        _text, source = subject_prompts.resolve_subject_setting(db, RAG_SYSTEM_SETTING_KEY_WITH_PDF, value)
+        statuses[value] = "own" if source == "subject" else "math"
+    return statuses
+
+
 @bp.route('/prompt/rag', methods=['GET'])
 @login_required
 @admin_only
 def get_rag_system_prompt():
-    """Get RAG chat system prompt bodies (stored or built-in defaults for display)."""
+    """Admin system prompts for one subject (?subject=, default Mathematics).
+
+    Mathematics returns its stored prompts or the built-in defaults (as before subjects).
+    Another subject returns only its own teaching prompt ('' when it uses Mathematics)."""
     try:
+        subject, err = _rag_prompt_subject(request.args.get('subject'))
+        if err:
+            return jsonify({'success': False, 'error': err, 'code': 'UNKNOWN_SUBJECT'}), 400
         db = get_db()
-        row_pdf = db.query(SystemSettings).filter(SystemSettings.key == RAG_SYSTEM_SETTING_KEY_WITH_PDF).first()
-        row_no = db.query(SystemSettings).filter(SystemSettings.key == RAG_SYSTEM_SETTING_KEY_NO_PDF).first()
+        subject_prompts.migrate_global_prompts_to_math(db)
+        is_math = subject == subject_prompts.FALLBACK_SUBJECT
 
-        prompt_with_pdf = (
-            row_pdf.value if row_pdf and row_pdf.value.strip() else DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF
-        )
-        prompt_no_pdf = (
-            row_no.value if row_no and row_no.value.strip() else DEFAULT_RAG_CHAT_SYSTEM_BODY_NO_PDF
-        )
+        payload = {}
+        sources = {}
         updated_at = None
-        for r in (row_pdf, row_no):
-            if r and r.updated_at:
-                if updated_at is None or r.updated_at > updated_at:
-                    updated_at = r.updated_at
+        for field, base_key, _label in _rag_prompt_fields(subject):
+            text, source = subject_prompts.resolve_subject_setting(db, base_key, subject)
+            if source == "legacy_global":
+                source = "subject"  # not migrated yet: the global rows are the Mathematics prompts
+            if source != "subject":
+                text = _RAG_PROMPT_DEFAULTS[field] if is_math else ""
+            payload[field] = text or ""
+            sources[field] = "subject" if source == "subject" else ("default" if is_math else "math_fallback")
+            if source == "subject":
+                row = db.query(SystemSettings).filter(
+                    SystemSettings.key.in_(_rag_prompt_keys(base_key, subject))
+                ).order_by(SystemSettings.updated_at.desc()).first()
+                if row and row.updated_at and (updated_at is None or row.updated_at > updated_at):
+                    updated_at = row.updated_at
 
+        limits = get_rag_admin_system_prompt_limits()
         return jsonify({
             'success': True,
-            'prompt_with_pdf': prompt_with_pdf,
-            'prompt_no_pdf': prompt_no_pdf,
-            'using_defaults_with_pdf': row_pdf is None or not (row_pdf.value or '').strip(),
-            'using_defaults_no_pdf': row_no is None or not (row_no.value or '').strip(),
+            'subject': subject,
+            'subject_label': subject_prompts.subject_label(subject),
+            'is_default_subject': is_math,
+            'subjects': [{'value': v, 'label': l} for v, l in subject_prompts.SUBJECTS],
+            'subject_statuses': _rag_subject_statuses(db),
+            'fallback_subject': subject_prompts.FALLBACK_SUBJECT,
+            **payload,
+            'sources': sources,
+            'using_defaults_with_pdf': sources['prompt_with_pdf'] != 'subject',
+            'using_defaults_no_pdf': sources.get('prompt_no_pdf', 'default') != 'subject',
             'updated_at': updated_at.isoformat() if updated_at else None,
-            'limits': get_rag_admin_system_prompt_limits(),
+            'limits': limits,
+            'max_prompt_tokens': _rag_prompt_max_tokens(subject, limits),
             'estimated_tokens': {
-                'with_pdf': _estimate_tokens_rough(prompt_with_pdf),
-                'no_pdf': _estimate_tokens_rough(prompt_no_pdf),
+                'with_pdf': _estimate_tokens_rough(payload['prompt_with_pdf']),
+                'no_pdf': _estimate_tokens_rough(payload.get('prompt_no_pdf', '')),
             },
         })
     except Exception as e:
@@ -751,60 +833,67 @@ def get_rag_system_prompt():
 @login_required
 @admin_only
 def set_rag_system_prompt():
-    """Save RAG chat system prompts. Empty string for a field removes override (uses code default)."""
+    """Save one subject's prompts. Only fields present in the body change; an empty string removes
+    the override (Mathematics then uses the built-in default, another subject uses Mathematics)."""
+    db = None
     try:
         data = request.get_json(silent=True) or {}
-        prompt_with_pdf = data.get('prompt_with_pdf', '')
-        prompt_no_pdf = data.get('prompt_no_pdf', '')
+        subject, err = _rag_prompt_subject(data.get('subject'))
+        if err:
+            return jsonify({'success': False, 'error': err, 'code': 'UNKNOWN_SUBJECT'}), 400
 
         limits = get_rag_admin_system_prompt_limits()
-        max_tok = limits["max_system_body_tokens_estimated"]
+        max_tok = _rag_prompt_max_tokens(subject, limits)
+        fields = _rag_prompt_fields(subject)
 
-        checks = [
-            ("prompt_with_pdf", prompt_with_pdf),
-            ("prompt_no_pdf", prompt_no_pdf),
-        ]
-        for field_name, text in checks:
-            if not (text or "").strip():
+        for field_name, _base_key, label in fields:
+            text = data.get(field_name)
+            if not isinstance(text, str) or not text.strip():
                 continue
             est = _estimate_tokens_rough(text)
             if est > max_tok:
+                # Never truncate: the admin must shorten the prompt.
                 return jsonify({
                     'success': False,
                     'error': (
-                        f'{field_name} is too long: about {est} tokens estimated (~4 chars/token), '
-                        f'max allowed {max_tok} tokens for the admin RAG system body. '
-                        f'Shorten the text so the model still has room for chat history, tools, and output '
-                        f'(context window {limits["context_window_tokens"]} tokens; see limits in GET response).'
+                        f'The {subject_prompts.subject_label(subject)} prompt ("{label}") is too long: '
+                        f'about {est:,} tokens (~4 characters per token), the limit is {max_tok:,}. '
+                        f'Please reduce the prompt size so the AI still has room for the chat, the PDF '
+                        f'and its answer. Nothing was saved.'
                     ),
                     'code': 'RAG_PROMPT_TOO_LONG',
                     'field': field_name,
+                    'subject': subject,
                     'estimated_tokens': est,
                     'max_system_body_tokens_estimated': max_tok,
                     'limits': limits,
                 }), 400
 
         db = get_db()
-        _upsert_or_delete_system_text(
-            db,
-            RAG_SYSTEM_SETTING_KEY_WITH_PDF,
-            prompt_with_pdf,
-            session['user_id'],
-            description='RAG chat system message when a PDF is uploaded ({filename}, {page_info}, {thread_id})',
-        )
-        _upsert_or_delete_system_text(
-            db,
-            RAG_SYSTEM_SETTING_KEY_NO_PDF,
-            prompt_no_pdf,
-            session['user_id'],
-            description='RAG chat system message when no PDF is uploaded yet',
-        )
+        subject_prompts.migrate_global_prompts_to_math(db)
+        label_s = subject_prompts.subject_label(subject)
+        for field_name, base_key, label in fields:
+            if field_name not in data:
+                continue
+            for key in _rag_prompt_keys(base_key, subject):
+                _upsert_or_delete_system_text(
+                    db,
+                    key,
+                    data.get(field_name) if isinstance(data.get(field_name), str) else '',
+                    session['user_id'],
+                    description=f'{label} system prompt ({label_s})'
+                    + (' - placeholders {filename}, {page_info}, {thread_id}'
+                       if subject == subject_prompts.FALLBACK_SUBJECT and base_key == RAG_SYSTEM_SETTING_KEY_WITH_PDF
+                       else ''),
+                )
         db.commit()
 
-        return jsonify({'success': True, 'message': 'RAG system prompts updated'})
+        return jsonify({'success': True, 'subject': subject,
+                        'message': f'Prompt for {label_s} saved'})
     except Exception as e:
         logger.error(f"Error saving RAG system prompt: {str(e)}")
-        db.rollback()
+        if db is not None:
+            db.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
@@ -812,22 +901,30 @@ def set_rag_system_prompt():
 @login_required
 @admin_only
 def delete_rag_system_prompt():
-    """Remove stored RAG prompts so built-in defaults are used."""
+    """Remove one subject's stored prompts (?subject=, default Mathematics). Another subject then
+    uses Mathematics; Mathematics uses the built-in defaults."""
+    db = None
     try:
+        subject, err = _rag_prompt_subject(request.args.get('subject'))
+        if err:
+            return jsonify({'success': False, 'error': err, 'code': 'UNKNOWN_SUBJECT'}), 400
         db = get_db()
-        for key in (RAG_SYSTEM_SETTING_KEY_WITH_PDF, RAG_SYSTEM_SETTING_KEY_NO_PDF):
-            row = db.query(SystemSettings).filter(SystemSettings.key == key).first()
-            if row:
-                db.delete(row)
+        subject_prompts.migrate_global_prompts_to_math(db)
+        # Both chat fields, so no hidden per-subject row is left behind.
+        for _field, base_key, _label in _MATH_PROMPT_FIELDS:
+            for key in _rag_prompt_keys(base_key, subject):
+                row = db.query(SystemSettings).filter(SystemSettings.key == key).first()
+                if row:
+                    db.delete(row)
         db.commit()
-        return jsonify({'success': True, 'message': 'RAG system prompts reset to defaults'})
+        return jsonify({'success': True, 'subject': subject,
+                        'message': f'Prompt for {subject_prompts.subject_label(subject)} reset'})
     except Exception as e:
         logger.error(f"Error deleting RAG system prompt: {str(e)}")
-        db.rollback()
+        if db is not None:
+            db.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
 
-
-# ==================== COUPON MANAGEMENT ====================
 
 @bp.route('/coupons', methods=['GET'])
 @login_required

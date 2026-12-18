@@ -46,10 +46,13 @@
     }
     var q = (($('tdQuizSearch') || {}).value || '').trim().toLowerCase();
     var sort = ($('tdQuizSort') || {}).value || 'latest';
+    var subj = ($('tdQuizSubjectFilter') || {}).value || '';
     var rows = state.quizzes.filter(function (z) {
       if (state.tab === 'published' && z.status !== 'published') return false;
       if (state.tab === 'draft' && z.status === 'published') return false;
-      return !q || String(z.title || '').toLowerCase().indexOf(q) >= 0;
+      if (subj && z.subject !== subj) return false;
+      return !q || String(z.title || '').toLowerCase().indexOf(q) >= 0 ||
+        subjectLabel(z.subject).toLowerCase().indexOf(q) >= 0;
     });
     if (sort === 'title') rows.sort(function (a, b) { return String(a.title).localeCompare(String(b.title)); });
     else rows.sort(function (a, b) { return b.id - a.id; });
@@ -73,6 +76,7 @@
         '<div class="td-quiz-head">' +
           '<div class="td-avatar-sm"><i class="far fa-clipboard"></i></div>' +
           '<h3 onclick="tdQuizzes.toggle(' + z.id + ')">' + U.esc(z.title || 'Untitled quiz') + '</h3>' +
+          (z.subject ? '<span class="td-pill" title="Subject">' + U.esc(subjectLabel(z.subject)) + '</span>' : '') +
           (count != null ? '<span class="td-pill">' + (count ? count + ' MCQ' + (count === 1 ? '' : 's') : 'No questions') + '</span>' : '') +
           (mins ? '<span class="td-pill"><i class="far fa-clock"></i> ' + mins + ' min</span>' : '') +
           '<div class="td-side-meta">' +
@@ -97,6 +101,9 @@
       mountDraftEditor(state.expandedId);
     }
   }
+
+  var SUBJECT_LABELS = { Math: 'Mathematics' };
+  function subjectLabel(s) { return s ? (SUBJECT_LABELS[s] || s) : ''; }
 
   function questionCount(z) {
     var prev = state.previews[z.id];

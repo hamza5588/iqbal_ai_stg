@@ -454,6 +454,12 @@ def create_quiz_from_pdf():
         creation_mode="pdf_ai",
         time_limit_minutes=time_limit_minutes,
     )
+    # Quiz Subject select: stored as a label for the teacher's quiz list. Question generation
+    # (extraction prompts) is the same for every subject.
+    if request.form.get("subject"):
+        from app.utils.subject_prompts import KIND_ASSESSMENT, set_content_subject
+
+        set_content_subject(KIND_ASSESSMENT, a.id, request.form.get("subject"))
 
     try:
         result = enqueue_or_run_pdf_quiz(
@@ -1469,6 +1475,9 @@ def quizzes():
         qs = assessment_service.list_assessments_by_teacher(
             _current_user_id(), assessment_type="quiz"
         )
+        from app.utils.subject_prompts import KIND_ASSESSMENT, content_subjects
+
+        subjects = content_subjects(KIND_ASSESSMENT, [q.id for q in qs])
         return json_success(
             [
                 {
@@ -1477,6 +1486,7 @@ def quizzes():
                     "status": q.status,
                     "time_limit_minutes": q.time_limit_minutes,
                     "question_count": len(q.questions),
+                    "subject": subjects.get(str(q.id)),
                 }
                 for q in qs
             ]

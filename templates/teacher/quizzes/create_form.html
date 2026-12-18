@@ -1,5 +1,5 @@
 {# Screen 05 — Create New Quiz (PDF → MCQ). Compact single-row form:
-   Title | PDF upload | MCQs | Duration. Element IDs kept for LMS JS. #}
+   Title | Subject | PDF upload | MCQs | Duration. Element IDs kept for LMS JS. #}
 <div class="td-card accent" id="tdCreateQuizCard" hidden>
   <div class="td-section-title">
     <div class="td-icon-badge"><img src="{{ url_for('static', filename='teacher/icons/quizzes.png') }}?v=n1123" alt=""></div>
@@ -10,6 +10,20 @@
       <div class="td-field">
         <label for="lmsQuizTitle">Quiz title <span class="req">*</span></label>
         <input id="lmsQuizTitle" type="text" required placeholder="e.g. Chapter 5 Post Test">
+      </div>
+      <div class="td-field">
+        <label for="lmsQuizSubject">Subject <span class="req">*</span></label>
+        <select id="lmsQuizSubject" required>
+          <option value="" selected disabled>Select subject</option>
+          <option value="General">General</option>
+          <option value="Math">Mathematics</option>
+          <option value="Science">Science</option>
+          <option value="English">English</option>
+          <option value="History">History</option>
+          <option value="Biology">Biology</option>
+          <option value="Chemistry">Chemistry</option>
+          <option value="Physics">Physics</option>
+        </select>
       </div>
       <div class="td-field td-quiz-pdf-col">
         <label for="lmsQuizPdfFile">Quiz PDF <span class="req">*</span></label>

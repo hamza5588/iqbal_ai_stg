@@ -1885,6 +1885,8 @@
         const formData = new FormData();
         formData.append('file', file);
         formData.append('create_new_thread', 'true');
+        // Lesson subject selects the subject-scoped admin system prompt for this chat.
+        if (lessonSubject) formData.append('subject', lessonSubject);
         // Do NOT send conversation_id: each upload gets a new conversation and thread (isolated instance)
         updatePpmSteps(0);
         if (progressStatus) progressStatus.textContent = 'Uploading PDF...';
@@ -6180,7 +6182,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
                 // the chat is named after the title the teacher entered, so prefer that.
                 let chatTitle = getCurrentChatThreadTitleForLesson({ noFallback: true });
                 if (/^(new conversation|conversation)$/i.test(chatTitle)) chatTitle = '';
-                pdfData = { title: chatTitle || (data.lesson_title || '').trim() || 'Lesson from RAG', subject: 'General', grade: 'General' };
+                pdfData = { title: chatTitle || (data.lesson_title || '').trim() || 'Lesson from RAG', subject: data.subject || 'General', grade: 'General' };
               }
               if ((data.lesson_title || '').trim() && pdfData && !pdfData.title) {
                 pdfData.title = (data.lesson_title || '').trim();

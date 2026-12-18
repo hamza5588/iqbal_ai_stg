@@ -610,6 +610,16 @@ def init_db(app):
                 logger.warning(f"rag_threads gk_consent migration warning: {str(e)}")
                 db.rollback()
 
+            # Migration: global admin RAG prompts become the Mathematics subject prompts
+            # (idempotent copy; the global rows stay as a rollback mirror of Mathematics).
+            try:
+                db = get_db()
+                from app.utils.subject_prompts import migrate_global_prompts_to_math
+                migrate_global_prompts_to_math(db)
+            except Exception as e:
+                logger.warning("subject prompts migration warning: %s", e)
+                db.rollback()
+
             # Migration: per-question dwell time (quiz/diagnostic + guided practice)
             try:
                 db = get_db()

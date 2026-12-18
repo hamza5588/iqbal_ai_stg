@@ -663,6 +663,26 @@ class RAGChatWorkspace(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class ContentSubject(Base):
+    """
+    The subject a teacher PDF chat was started with (lesson Subject select), so the matching
+    subject-scoped admin system prompt is used: kind 'rag_thread' (ref = thread_id). Also the
+    quiz Subject select, a label only: kind 'assessment' (ref = assessment id). A new table instead of new columns: create_all adds it,
+    and app/utils/subject_prompts.py treats a missing row or table as "no subject".
+    """
+    __tablename__ = 'content_subjects'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(32), nullable=False)
+    ref = Column(String(255), nullable=False)
+    subject = Column(String(64), nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('kind', 'ref', name='uq_content_subjects_kind_ref'),
+    )
+
+
 class RouterDecisionEvent(Base):
     """
     Structured trace of one turn-intent routing decision (Phase 4 of the routing rework).

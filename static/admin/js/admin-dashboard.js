@@ -264,121 +264,226 @@ function estimateTokensRough(text) {
     return Math.max(0, Math.floor(text.length / 4));
 }
 
-function renderRagPromptLimits(limits) {
-    const box = document.getElementById('rag-prompt-limits-box');
-    const doc = document.getElementById('rag-prompt-limits-doc');
-    const list = document.getElementById('rag-prompt-limits-list');
-    if (!limits || !box || !list) return;
-    box.classList.remove('hidden');
-    if (doc) doc.textContent = limits.doc_note || '';
-    const max = limits.max_system_body_tokens_estimated;
-    document.querySelectorAll('.rag-max-tok').forEach(el => { el.textContent = max != null ? String(max) : '—'; });
-    list.innerHTML = `
-        <li>Model context window: ${limits.context_window_tokens?.toLocaleString()} tokens (Groq model docs)</li>
-        <li>Reserved for completion: ${limits.reserved_output_tokens?.toLocaleString()} tokens</li>
-        <li>Reserved for chat history + tools: ${limits.reserved_history_tokens?.toLocaleString()} tokens</li>
-        <li>Reserved for user custom RAG prompt: ${limits.reserved_user_custom_rag_prompt_tokens?.toLocaleString()} tokens</li>
-        <li>Reserved misc (overhead): ${limits.reserved_misc_tokens?.toLocaleString()} tokens</li>
-        <li><strong>Max per admin field (estimated): ${max?.toLocaleString()} tokens</strong> (~4 characters per token)</li>
-    `;
+// Subject-scoped chat prompts. Mathematics is the default prompt (both fields, as before
+// subjects); other subjects only have their own teaching prompt, and the server adds the tool
+// instructions to it. Empty = that subject uses the Mathematics prompt.
+const RAG_DEFAULT_SUBJECT = 'Math';
+let ragPromptCurrentSubject = RAG_DEFAULT_SUBJECT;
+let ragPromptMaxTok = null;
+let ragPromptSaved = { with_pdf: '', no_pdf: '' };
+
+// [textarea id, estimate span id, counter id, API field, label]
+const RAG_PROMPT_FIELDS = [
+    ['rag-prompt-with-pdf', 'rag-est-with-pdf', 'rp-count-with-pdf', 'prompt_with_pdf', 'Prompt'],
+    ['rag-prompt-no-pdf', 'rag-est-no-pdf', 'rp-count-no-pdf', 'prompt_no_pdf', 'When no PDF is uploaded'],
+];
+
+function ragPromptIsDefault() { return ragPromptCurrentSubject === RAG_DEFAULT_SUBJECT; }
+
+function ragPromptSubjectLabel(subject) {
+    const tab = document.querySelector(`.rp-tab[data-subject="${subject || ragPromptCurrentSubject}"]`);
+    return tab ? tab.dataset.label : (subject || ragPromptCurrentSubject);
 }
 
-function updateRagAdminTokenEstimates() {
+function ragPromptActiveFields() {
+    return ragPromptIsDefault() ? RAG_PROMPT_FIELDS : RAG_PROMPT_FIELDS.slice(0, 1);
+}
+
+function ragPromptDirty() {
     const w = document.getElementById('rag-prompt-with-pdf');
     const n = document.getElementById('rag-prompt-no-pdf');
-    const ew = document.getElementById('rag-est-with-pdf');
-    const en = document.getElementById('rag-est-no-pdf');
-    const maxEl = document.querySelector('.rag-max-tok');
-    const max = maxEl && maxEl.textContent !== '—' ? parseInt(maxEl.textContent.replace(/,/g, ''), 10) : null;
-    const tw = w ? estimateTokensRough(w.value) : 0;
-    const tn = n ? estimateTokensRough(n.value) : 0;
-    if (ew) {
-        ew.textContent = tw.toLocaleString();
-        ew.classList.toggle('text-red-600', max != null && !isNaN(max) && tw > max);
+    if (w && w.value !== ragPromptSaved.with_pdf) return true;
+    return ragPromptIsDefault() && n && n.value !== ragPromptSaved.no_pdf;
+}
+
+function showRagPromptTooLong(message) {
+    const el = document.getElementById('rag-prompt-too-long');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('hidden', !message);
+}
+
+// Returns the fields over the token limit (and updates counters, meter and the message).
+function updateRagAdminTokenEstimates() {
+    const max = ragPromptMaxTok;
+    const over = [];
+    document.querySelectorAll('.rag-max-tok').forEach(el => { el.textContent = max != null ? max.toLocaleString() : '—'; });
+    ragPromptActiveFields().forEach(([taId, estId, countId, , label]) => {
+        const ta = document.getElementById(taId);
+        const tokens = ta ? estimateTokensRough(ta.value) : 0;
+        const tooLong = max != null && tokens > max;
+        const est = document.getElementById(estId);
+        if (est) est.textContent = tokens.toLocaleString();
+        const count = document.getElementById(countId);
+        if (count) count.classList.toggle('over', tooLong);
+        if (taId === 'rag-prompt-with-pdf') {
+            const bar = document.getElementById('rp-meter-with-pdf');
+            if (bar) {
+                const pct = max ? Math.min(100, Math.round(tokens * 100 / max)) : 0;
+                bar.style.width = pct + '%';
+                bar.classList.toggle('over', tooLong);
+                bar.classList.toggle('warn', !tooLong && pct >= 85);
+            }
+        }
+        if (tooLong) over.push({ label, tokens });
+    });
+    if (over.length) {
+        showRagPromptTooLong(
+            `This prompt is too long (~${over[0].tokens.toLocaleString()} tokens; the limit is ${max.toLocaleString()}). ` +
+            'Please reduce the prompt size before saving. Nothing is cut off automatically.'
+        );
+    } else {
+        showRagPromptTooLong('');
     }
-    if (en) {
-        en.textContent = tn.toLocaleString();
-        en.classList.toggle('text-red-600', max != null && !isNaN(max) && tn > max);
-    }
+    return over;
+}
+
+function onRagPromptInput() {
+    updateRagAdminTokenEstimates();
+    const statusEl = document.getElementById('rag-prompt-status');
+    if (statusEl && ragPromptDirty()) statusEl.textContent = 'Unsaved changes.';
+}
+
+function renderRagSubjectStatuses(statuses) {
+    document.querySelectorAll('.rp-tab').forEach(tab => {
+        const st = (statuses || {})[tab.dataset.subject];
+        const dot = tab.querySelector('.rp-dot');
+        if (dot && st) dot.className = 'rp-dot' + (st === 'own' ? ' own' : st === 'default' ? ' default' : '');
+        const active = tab.dataset.subject === ragPromptCurrentSubject;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+}
+
+function renderRagPromptHeader(data) {
+    const label = ragPromptSubjectLabel();
+    const isDefault = ragPromptIsDefault();
+    const hasOwn = (data.sources || {}).prompt_with_pdf === 'subject';
+    const set = (id, fn) => { const el = document.getElementById(id); if (el) fn(el); };
+    set('rp-title', el => { el.textContent = isDefault ? 'Mathematics (default prompt)' : label; });
+    set('rp-badge', el => {
+        el.className = 'ad-pill ' + (isDefault ? '' : hasOwn ? 'green' : 'grey');
+        el.textContent = isDefault ? 'Default' : hasOwn ? 'Own prompt' : 'Uses Mathematics';
+    });
+    set('rp-state', el => {
+        el.textContent = isDefault
+            ? (hasOwn ? 'Saved prompt in use.' : 'Built-in prompt in use (nothing saved yet).')
+            : hasOwn ? `${label} chats use the prompt below, plus the tool instructions.`
+                : `${label} has no prompt yet, so its chats use the Mathematics prompt. Write one below to give ${label} its own.`;
+        if (data.updated_at) el.textContent += ' Last saved ' + new Date(data.updated_at).toLocaleString() + '.';
+    });
+    set('rp-math-note', el => el.classList.toggle('hidden', !isDefault));
+    set('rp-tools-note', el => el.classList.toggle('hidden', isDefault));
+    set('rp-advanced', el => { el.hidden = !isDefault; });
+    set('rp-main-label', el => { el.textContent = isDefault ? 'Prompt when a PDF is uploaded' : `${label} teaching prompt`; });
+    set('rag-prompt-with-pdf', el => {
+        el.classList.toggle('font-mono', isDefault);
+        el.placeholder = isDefault
+            ? 'System instructions with placeholders {filename}, {page_info}, {thread_id}'
+            : `Paste or write how the AI should teach ${label}. Leave empty to use the Mathematics prompt.`;
+    });
+    set('rp-reset', el => {
+        el.querySelector('span').textContent = isDefault ? 'Reset to built-in default' : `Remove ${label} prompt`;
+        el.disabled = !hasOwn;
+    });
+    set('rp-save', el => { el.querySelector('span').textContent = `Save ${isDefault ? 'Mathematics' : label} prompt`; });
+}
+
+function selectRagPromptSubject(subject) {
+    if (subject === ragPromptCurrentSubject) return;
+    if (ragPromptDirty() && !confirm(`You have unsaved changes for ${ragPromptSubjectLabel()}. Discard them?`)) return;
+    ragPromptCurrentSubject = subject;
+    renderRagSubjectStatuses(null);
+    loadRagSystemPrompt();
 }
 
 async function loadRagSystemPrompt() {
     const statusEl = document.getElementById('rag-prompt-status');
+    const subject = ragPromptCurrentSubject;
     try {
-        const response = await fetch('/admin/prompt/rag');
+        const response = await fetch('/admin/prompt/rag?subject=' + encodeURIComponent(subject));
         const data = await response.json();
-
-        if (data.success) {
-            document.getElementById('rag-prompt-with-pdf').value = data.prompt_with_pdf || '';
-            document.getElementById('rag-prompt-no-pdf').value = data.prompt_no_pdf || '';
-            if (data.limits) renderRagPromptLimits(data.limits);
-            updateRagAdminTokenEstimates();
-            if (statusEl) {
-                const parts = [];
-                parts.push(data.using_defaults_with_pdf ? 'with PDF: built-in default' : 'with PDF: custom saved');
-                parts.push(data.using_defaults_no_pdf ? 'no PDF: built-in default' : 'no PDF: custom saved');
-                if (data.updated_at) {
-                    parts.push('last updated: ' + new Date(data.updated_at).toLocaleString());
-                }
-                statusEl.textContent = parts.join(' · ');
-            }
-        } else {
-            showNotification('Error loading RAG prompt: ' + data.error, 'error');
+        if (!data.success) {
+            showNotification('Error loading prompt: ' + data.error, 'error');
+            return;
         }
+        if (subject !== ragPromptCurrentSubject) return; // subject changed while loading
+        ragPromptMaxTok = data.max_prompt_tokens != null ? data.max_prompt_tokens
+            : (data.limits || {}).max_system_body_tokens_estimated;
+        ragPromptSaved = { with_pdf: data.prompt_with_pdf || '', no_pdf: data.prompt_no_pdf || '' };
+        document.getElementById('rag-prompt-with-pdf').value = ragPromptSaved.with_pdf;
+        const noPdf = document.getElementById('rag-prompt-no-pdf');
+        if (noPdf) noPdf.value = ragPromptSaved.no_pdf;
+        renderRagSubjectStatuses(data.subject_statuses);
+        renderRagPromptHeader(data);
+        updateRagAdminTokenEstimates();
+        if (statusEl) statusEl.textContent = '';
     } catch (error) {
         console.error('Error loading RAG prompt:', error);
-        showNotification('Error loading RAG prompt', 'error');
+        showNotification('Error loading prompt', 'error');
     }
 }
 
 async function saveRagSystemPrompt() {
-    const body = {
-        prompt_with_pdf: document.getElementById('rag-prompt-with-pdf').value,
-        prompt_no_pdf: document.getElementById('rag-prompt-no-pdf').value
-    };
-
+    const over = updateRagAdminTokenEstimates();
+    if (over.length) {
+        showNotification('Prompt too long. Please reduce the prompt size before saving. Nothing was saved.', 'error');
+        return;
+    }
+    const subject = ragPromptCurrentSubject;
+    const label = ragPromptSubjectLabel();
+    const body = { subject };
+    ragPromptActiveFields().forEach(([taId, , , field]) => {
+        const ta = document.getElementById(taId);
+        if (ta) body[field] = ta.value;
+    });
+    if (!ragPromptIsDefault() && !body.prompt_with_pdf.trim()) {
+        if (!confirm(`The ${label} prompt is empty. Save anyway? ${label} will use the Mathematics prompt.`)) return;
+    }
     try {
         const response = await fetch('/admin/prompt/rag', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
         });
-
         const data = await response.json();
-
         if (data.success) {
-            showNotification('RAG system prompts saved.', 'success');
+            showNotification(`${label} prompt saved.`, 'success');
             loadRagSystemPrompt();
         } else {
-            let msg = data.error || 'Save failed';
-            if (data.code === 'RAG_PROMPT_TOO_LONG' && data.limits) {
-                renderRagPromptLimits(data.limits);
+            const msg = data.error || 'Save failed';
+            if (data.code === 'RAG_PROMPT_TOO_LONG') {
+                if (data.max_system_body_tokens_estimated != null) ragPromptMaxTok = data.max_system_body_tokens_estimated;
                 updateRagAdminTokenEstimates();
+                showRagPromptTooLong(msg);
             }
             showNotification(msg, 'error');
         }
     } catch (error) {
         console.error('Error saving RAG prompt:', error);
-        showNotification('Error saving RAG prompt', 'error');
+        showNotification('Error saving prompt', 'error');
     }
 }
 
 async function resetRagSystemPrompt() {
-    if (!confirm('Reset RAG system prompts to built-in defaults?')) return;
-
+    const label = ragPromptSubjectLabel();
+    const question = ragPromptIsDefault()
+        ? 'Reset the Mathematics prompt to the built-in default? Subjects without their own prompt use it too.'
+        : `Remove the ${label} prompt? ${label} chats will use the Mathematics prompt.`;
+    if (!confirm(question)) return;
     try {
-        const response = await fetch('/admin/prompt/rag', { method: 'DELETE' });
+        const response = await fetch('/admin/prompt/rag?subject=' + encodeURIComponent(ragPromptCurrentSubject), { method: 'DELETE' });
         const data = await response.json();
-
         if (data.success) {
-            showNotification('RAG prompts reset to defaults.', 'success');
+            showNotification(ragPromptIsDefault() ? 'Mathematics prompt reset to the built-in default.' : `${label} prompt removed.`, 'success');
+            ragPromptSaved = { with_pdf: '', no_pdf: '' };
             loadRagSystemPrompt();
         } else {
             showNotification('Error: ' + data.error, 'error');
         }
     } catch (error) {
         console.error('Error resetting RAG prompt:', error);
-        showNotification('Error resetting RAG prompt', 'error');
+        showNotification('Error resetting prompt', 'error');
     }
 }
 

@@ -379,6 +379,11 @@ def ingest():
         
         filename = file.filename
 
+        # Lesson Subject select: picks the subject-scoped admin system prompt for this chat.
+        if request.form.get('subject'):
+            from app.utils.subject_prompts import KIND_RAG_THREAD, set_content_subject
+            set_content_subject(KIND_RAG_THREAD, thread_id, request.form.get('subject'))
+
         # Read file bytes once so we can reuse them for sync/SSE paths
         file_bytes = file.read()
         if not file_bytes:
@@ -1262,6 +1267,12 @@ def chat():
         # calls cannot reach another user's document (reset in _reset_active_rag_thread).
         from app.utils.rag_service import set_active_rag_thread
         g._rag_active_thread_token = set_active_rag_thread(thread_id)
+
+        # Optional subject for this action (a teacher may teach several subjects): switches the
+        # subject-scoped admin system prompt for this chat from now on.
+        if data.get('subject'):
+            from app.utils.subject_prompts import KIND_RAG_THREAD, set_content_subject
+            set_content_subject(KIND_RAG_THREAD, thread_id, data.get('subject'))
 
         if (getattr(thread_row, 'filename', None) or "") == _CANCELLED_UPLOAD_FILENAME:
             logger.info("RAG chat blocked: thread_id=%s was marked as cancelled upload", thread_id)
@@ -2302,6 +2313,11 @@ def delete_rag_prompt():
         return jsonify({'error': f'Failed to delete prompt: {str(e)}'}), 500
 
 
+def _thread_subject_for_save(thread_id):
+    from app.utils.subject_prompts import thread_subject
+    return thread_subject(thread_id)
+
+
 @bp.route('/thread/<thread_id>/finalized-lesson', methods=['GET'])
 @login_required
 def get_finalized_lesson_route(thread_id):
@@ -2327,6 +2343,8 @@ def get_finalized_lesson_route(thread_id):
             'last_lesson_text': lesson.get('last_lesson_text', ''),
             'lesson_title': lesson.get('lesson_title', ''),
             'lesson_finalized': lesson.get('lesson_finalized', False),
+            # Subject chosen at upload, so "Save Lesson" keeps it when the browser has no details.
+            'subject': _thread_subject_for_save(thread_id),
         })
     except Exception as e:
         logger.error(f"Error getting finalized lesson: {str(e)}")
