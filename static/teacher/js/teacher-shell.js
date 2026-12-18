@@ -15,6 +15,7 @@
     if (VIEWS.indexOf(view) < 0) view = 'lessons';
     var leavingTutor = currentView === 'tutor' && view !== 'tutor';
     currentView = view;
+    document.body.classList.toggle('td-tutor-open', view === 'tutor'); // the chat uses the whole window
     document.querySelectorAll('.td-view').forEach(function (el) {
       el.classList.toggle('active', el.getAttribute('data-view') === view);
     });
@@ -43,6 +44,36 @@
   };
 
   window.tdCurrentView = function () { return currentView; };
+
+  // AI Tutor: put a starting text in the input, cursor at its end.
+  window.tdInsertPrompt = function (text) {
+    var input = document.getElementById('messageInput');
+    if (!input) return;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    input.setSelectionRange(text.length, text.length);
+  };
+
+  window.tdScrollChatToEnd = function () {
+    var area = document.getElementById('chatArea');
+    if (area) area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
+  };
+
+  // "Go to the latest message" button, shown once the teacher has scrolled up a screen.
+  document.addEventListener('DOMContentLoaded', function () {
+    var area = document.getElementById('chatArea');
+    var btn = document.getElementById('tdScrollDown');
+    if (!area || !btn) return;
+    var queued = false;
+    function update() {
+      queued = false;
+      btn.hidden = area.scrollHeight - area.scrollTop - area.clientHeight < Math.max(300, area.clientHeight * 0.6);
+    }
+    function later() { if (!queued) { queued = true; requestAnimationFrame(update); } }
+    area.addEventListener('scroll', later, { passive: true });
+    new MutationObserver(later).observe(area, { childList: true, subtree: true });
+  });
 
   // Nav entry point: Lessons re-fetches its list (same as the legacy "My Lessons" tab).
   window.tdNavigate = function (view) {

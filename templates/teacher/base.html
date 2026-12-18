@@ -25,7 +25,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/mathlive@0.105.3/mathlive-static.css" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-  <script src="{{ url_for('static', filename='teacher/js/graph-renderer.js') }}?v=20261217graph1"></script>
+  <script src="{{ url_for('static', filename='teacher/js/graph-renderer.js') }}?v=20261218chat3"></script>
   <script src="{{ url_for('static', filename='teacher/js/chat-response-formatter.js') }}?v=20261217graph1"></script>
   <script src="{{ url_for('static', filename='teacher/js/markdown-parser.js') }}?v=me1209"></script>
   <script src="{{ url_for('static', filename='teacher/js/backend-formatter.js') }}?v=me1209"></script>
@@ -35,7 +35,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
   {# Bump when LMS/teacher static JS/CSS changes so browsers skip stale cache #}
-  {% set asset_v = '20261217graph1' %}
+  {% set asset_v = '20261218chat3' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='teacher/css/teacher-legacy.css') }}?v={{ asset_v }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='lms/lms-ui.css') }}?v={{ asset_v }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='teacher/css/teacher-theme.css') }}?v={{ asset_v }}">

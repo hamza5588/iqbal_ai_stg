@@ -5179,6 +5179,18 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         if (activeItem) {
           activeItem.classList.add('active');
         }
+        updateChatHeaderTitle();
+      }
+
+      // Name of the open chat (usually its PDF) in the AI Tutor top bar.
+      function updateChatHeaderTitle() {
+        const el = document.getElementById('tdChatTitle');
+        if (!el) return;
+        const chat = Array.isArray(chatHistory) ? chatHistory.find(c => String(c.id) === String(currentChatId)) : null;
+        const title = String((chat && chat.title) || '').replace(/^chat\s*:\s*/i, '').trim();
+        el.querySelector('span').textContent = title;
+        el.title = title;
+        el.hidden = !title;
       }
 
       // Rename chat
@@ -5597,6 +5609,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
 
       function attachMessageActionsIfMissing(msgEl) {
         if (!msgEl || !msgEl.classList || !msgEl.classList.contains('assistant')) return;
+        if (msgEl.id === 'typing-indicator') return; // nothing to read or copy while the answer is coming
         const contentEl = msgEl.querySelector('.chat-message-content');
         if (!contentEl || contentEl.querySelector('.msg-actions')) return;
 
@@ -5607,6 +5620,8 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         listenBtn.type = 'button';
         listenBtn.className = 'msg-action-listen';
         listenBtn.innerHTML = '<i class="fas fa-volume-up"></i><span>Listen</span>';
+        listenBtn.title = 'Read aloud';
+        listenBtn.setAttribute('aria-label', 'Read aloud');
         listenBtn.addEventListener('click', function () {
           const text = messageTextOf(contentEl).replace(/\s+/g, ' ').trim();
           playMessageAudio(listenBtn, text);
@@ -5616,6 +5631,8 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         copyBtn.type = 'button';
         copyBtn.className = 'msg-action-copy';
         copyBtn.innerHTML = '<i class="fas fa-copy"></i><span>Copy</span>';
+        copyBtn.title = 'Copy';
+        copyBtn.setAttribute('aria-label', 'Copy');
         copyBtn.addEventListener('click', function () {
           const text = messageTextOf(contentEl).trim();
           copyMessageText(copyBtn, text);
@@ -6576,7 +6593,8 @@ Last Updated: ${new Date().toLocaleDateString()}`;
         // top instead of sitting under the spinner (sendMessage also removes it in finally).
         removeTypingIndicator();
         const messageDiv = document.createElement('div');
-        messageDiv.className = 'chat-message assistant animate-fade-in';
+        // iq-reveal: a new answer appears block by block (CSS only); answers loaded from history do not.
+        messageDiv.className = 'chat-message assistant animate-fade-in iq-reveal';
         var imgUrl = window.TEACHER_CFG.aiIconUrl;
         messageDiv.innerHTML = `
         <div class="chat-message-avatar">
@@ -7665,7 +7683,7 @@ Align everything with the lesson objectives and do not invent missing informatio
               <div class="mt-4 p-3 bg-primary-50 rounded-lg border border-primary-100">
                 <p class="text-primary-700 text-sm">
                   <i class="fas fa-lightbulb mr-2"></i>
-                  <strong>Tip:</strong> Use the floating menu to create lessons, download chat, or reset the conversation.
+                  <strong>Tip:</strong> Use the buttons above to set the prompt, download the chat, or reset the conversation.
                 </p>
               </div>
             </div>

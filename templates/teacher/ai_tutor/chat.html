@@ -12,6 +12,32 @@
         <img src="{{ url_for('static', filename='teacher/icons/ai-tutor.png') }}?v=me1209" alt=""> AI Tutor
       </button>
     </div>
+    <div class="td-history-wrap tt-chat-history-wrap">
+      <button type="button" id="chatHistoryBtn" class="td-suggest-chip primary" onclick="toggleChatHistoryDropdown(event)" aria-label="Chat History" title="Chat History">
+        <i class="far fa-clock"></i> Chat History <i id="chatHistoryChevron" class="fas fa-chevron-down tt-chevron"></i>
+      </button>
+      <div id="chatHistoryDropdown" class="dropdown-menu tt-chat-dropdown">
+        <div class="tt-dropdown-label">CHAT HISTORY</div>
+        <div class="tt-dropdown-list" id="chatHistoryContainer">
+          <div class="mb-2">
+            <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider px-3 mb-1">Today</h3>
+            <div id="todayChats" class="space-y-1"></div>
+          </div>
+          <div class="mb-2">
+            <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider px-3 mb-1">Yesterday</h3>
+            <div id="yesterdayChats" class="space-y-1"></div>
+          </div>
+          <div class="mb-2">
+            <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider px-3 mb-1">Previous 7 Days</h3>
+            <div id="weekChats" class="space-y-1"></div>
+          </div>
+        </div>
+        <div class="tt-dropdown-footer">
+          <a onclick="closeAllDropdowns(); showMyLessonsPage();">View all conversations ›</a>
+        </div>
+      </div>
+    </div>
+    <div id="tdChatTitle" class="td-chat-title" hidden><i class="far fa-file-pdf"></i><span></span></div>
     <div class="td-tutor-tools" data-tutor-tools="chat">
       <button type="button" id="saveLessonBtn" class="td-tool-btn hidden" onclick="saveLessonFromChat()" title="Save lesson to My Lessons" aria-label="Save lesson to My Lessons">
         <i class="fas fa-save"></i><span>Save Lesson</span>
@@ -19,7 +45,7 @@
       <button type="button" id="saveLessonHelpBtn" class="td-tool-btn hidden" onclick="showLessonSaveFlowGuidance('help')" title="How to save a lesson" aria-label="How to save a lesson">
         <i class="fas fa-circle-question"></i>
       </button>
-      <button type="button" class="td-tool-btn" onclick="showRAGPromptModal()" title="Customize the AI prompt"><i class="fas fa-cog"></i><span>Set Prompt</span></button>
+      <button type="button" class="td-tool-btn" onclick="showRAGPromptModal()" title="Customize the AI prompt" aria-label="Set Prompt"><i class="fas fa-cog"></i><span>Set Prompt</span></button>
       <button type="button" id="speakerBtn" class="td-tool-btn" onclick="toggleTextToSpeech()" title="Text to speech" aria-label="Text to speech"><i class="fas fa-volume-up"></i></button>
       <button type="button" id="downloadChatBtn" class="td-tool-btn" onclick="downloadChat()" title="Download chat" aria-label="Download chat"><i class="fas fa-download"></i><span>Download</span></button>
       <button type="button" id="resetChatBtn" class="td-tool-btn danger" onclick="resetChat()" title="Reset chat" aria-label="Reset chat"><i class="fas fa-redo"></i><span>Reset</span></button>
@@ -30,26 +56,40 @@
   <div class="td-tutor-pane" id="tdTutorChatPane">
     <section id="chatArea" class="custom-scrollbar">
       <div id="chatMessages" class="space-y-3 md:space-y-6">
+        {# Empty chat: greeting and starting points. The chat replaces it with messages. #}
         <div class="td-welcome animate-fade-in">
-          <div class="td-bot-ic"><img src="{{ url_for('static', filename='teacher/icons/ai-chat-bot.png') }}?v=me1209" alt="AI Assistant"></div>
-          <div class="td-bubble">
-            <h4>Hello! 👋 How can I help you today?</h4>
-            <p style="margin:0;">As a teacher, you can:</p>
-            <ul>
-              <li>Create and manage lessons</li>
-              <li>Upload PDF materials for RAG</li>
-              <li>Generate AI-powered lesson plans</li>
-              <li>Chat with AI teaching assistant</li>
-            </ul>
-            <p style="margin:10px 0 0;font-size:13.5px;"><i class="fas fa-lightbulb" style="color:var(--td-amber);"></i>
-              <strong>Tip:</strong> Click <a class="td-link" onclick="showCreateLessonWizard()">Create Lesson</a> to start building lessons from PDFs, or pick a conversation from <b>Chat History</b>.</p>
-            <p style="margin:8px 0 0;"><a class="td-link" style="font-size:12.5px;" onclick="exampleLearningOutcomesTable()">Show Markdown Demo</a></p>
+          <div class="td-bot-ic"><img src="{{ url_for('static', filename='teacher/icons/ai-chat-bot.png') }}?v=me1209" alt=""></div>
+          <h2 class="td-welcome-title">What shall we teach today?</h2>
+          <p class="td-welcome-sub">Upload a chapter, then ask for lessons, assessments, graphs or explanations.</p>
+          <div class="td-start-grid">
+            <button type="button" class="td-start-card" onclick="attachPdfToLessonChat()">
+              <i class="fas fa-file-arrow-up"></i><b>Upload a PDF</b><span>Chat about a chapter or a book</span>
+            </button>
+            <button type="button" class="td-start-card" onclick="tdInsertPrompt('Draw the graph of y = ')">
+              <i class="fas fa-chart-line"></i><b>Draw a graph</b><span>Plot any function, roots and turning points</span>
+            </button>
+            <button type="button" class="td-start-card" onclick="insertCreateLessonPrompt()">
+              <i class="fas fa-lightbulb"></i><b>Create a lesson draft</b><span>Objectives, activities and notes from your PDF</span>
+            </button>
+            <button type="button" class="td-start-card" onclick="insertAssessmentPrompt()">
+              <i class="fas fa-list-check"></i><b>Create an assessment</b><span>MCQs, short and long questions with answers</span>
+            </button>
+            <button type="button" class="td-start-card" onclick="quickQuestion('Summarize this topic in simple, grade-appropriate language.')">
+              <i class="fas fa-rectangle-list"></i><b>Summarize this topic</b><span>In simple, grade-appropriate language</span>
+            </button>
+            <button type="button" class="td-start-card" onclick="quickQuestion('Give me 5 practice questions on this topic with answers.')">
+              <i class="fas fa-circle-question"></i><b>Practice questions</b><span>5 questions on this topic with answers</span>
+            </button>
           </div>
         </div>
       </div>
     </section>
 
     {% include 'teacher/ai_tutor/_legacy_prompt_area.html' %}
+
+    <button type="button" id="tdScrollDown" class="td-scroll-down" onclick="tdScrollChatToEnd()" title="Go to the latest message" aria-label="Go to the latest message" hidden>
+      <i class="fas fa-arrow-down"></i>
+    </button>
 
     <div id="chatInputArea" class="td-chat-input-row">
       <div id="voiceStatus" class="voice-status rounded-lg p-3 mb-3 hidden bg-blue-50 border border-blue-200">
@@ -65,48 +105,17 @@
 
       <div class="td-inputbar-wrap">
         <div class="td-inputbar">
-          <textarea id="messageInput" placeholder="Type your question…" rows="1" aria-label="Chat message input"
+          <textarea id="messageInput" placeholder="Ask anything…" rows="1" aria-label="Chat message input"
             oninput="autoResizeTextarea(this)" onkeydown="handleKeyDown(event)"></textarea>
           <button type="button" class="td-in-ic" onclick="attachPdfToLessonChat()" title="Attach a PDF to chat about" aria-label="Attach a PDF"><i class="fas fa-paperclip"></i></button>
           <button type="button" id="micBtn" class="td-in-ic" onclick="toggleVoiceInput()" title="Voice input" aria-label="Voice input"><i class="fas fa-microphone"></i></button>
+          <button type="button" id="sendBtn" class="td-send-btn" onclick="sendMessage()" title="Send message (Ctrl+Enter)" aria-label="Send message" disabled>
+            <i class="fas fa-arrow-up"></i><span>Send</span>
+          </button>
         </div>
-        <button type="button" id="sendBtn" class="td-send-btn" onclick="sendMessage()" title="Send message (Ctrl+Enter)" aria-label="Send message" disabled>
-          <i class="fas fa-paper-plane"></i><span>Send</span>
-        </button>
       </div>
 
-      <div class="td-suggest-row">
-        <div class="td-history-wrap tt-chat-history-wrap">
-          <button type="button" id="chatHistoryBtn" class="td-suggest-chip primary" onclick="toggleChatHistoryDropdown(event)">
-            <i class="far fa-clock"></i> Chat History <i id="chatHistoryChevron" class="fas fa-chevron-down tt-chevron"></i>
-          </button>
-          <div id="chatHistoryDropdown" class="dropdown-menu tt-chat-dropdown">
-            <div class="tt-dropdown-label">CHAT HISTORY</div>
-            <div class="tt-dropdown-list" id="chatHistoryContainer">
-              <div class="mb-2">
-                <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider px-3 mb-1">Today</h3>
-                <div id="todayChats" class="space-y-1"></div>
-              </div>
-              <div class="mb-2">
-                <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider px-3 mb-1">Yesterday</h3>
-                <div id="yesterdayChats" class="space-y-1"></div>
-              </div>
-              <div class="mb-2">
-                <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider px-3 mb-1">Previous 7 Days</h3>
-                <div id="weekChats" class="space-y-1"></div>
-              </div>
-            </div>
-            <div class="tt-dropdown-footer">
-              <a onclick="closeAllDropdowns(); showMyLessonsPage();">View all conversations ›</a>
-            </div>
-          </div>
-        </div>
-        <button type="button" class="td-suggest-chip" onclick="insertCreateLessonPrompt()"><i class="far fa-lightbulb"></i> Create lesson draft</button>
-        <button type="button" class="td-suggest-chip" onclick="insertAssessmentPrompt()"><i class="fas fa-list-check"></i> Create assessment</button>
-        <button type="button" class="td-suggest-chip" onclick="quickQuestion('Summarize this topic in simple, grade-appropriate language.')"><i class="far fa-rectangle-list"></i> Summarize this topic</button>
-        <button type="button" class="td-suggest-chip" onclick="quickQuestion('Give me 5 practice questions on this topic with answers.')"><i class="far fa-circle-question"></i> Give me practice questions</button>
-        <button type="button" class="td-suggest-chip" onclick="quickQuestion('Explain this concept step by step with a simple example.')"><i class="fas fa-book-open"></i> Explain this concept</button>
-      </div>
+      <p class="td-input-hint">Enter to send · Shift + Enter for a new line · Answers can contain mistakes, check important facts.</p>
     </div>
   </div>
 
