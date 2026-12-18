@@ -975,6 +975,13 @@
         return;
       }
       const timeLimitMinutes = parseInt(durationRaw, 10);
+      const subjectEl = document.getElementById('lmsQuizSubject');
+      if (subjectEl && !subjectEl.value) {
+        _setLmsQuizStatus('Please select the subject of this quiz.', true);
+        subjectEl.focus();
+        if (typeof hideWaitOverlay === 'function') hideWaitOverlay();
+        return;
+      }
       if (!file) {
         if (typeof hideWaitOverlay === 'function') hideWaitOverlay();
         return;
@@ -991,6 +998,8 @@
       const fd = new FormData();
       fd.append('title', title);
       fd.append('file', file);
+      // Subject is a label for the quiz list; question generation is the same for every subject.
+      if (subjectEl && subjectEl.value) fd.append('subject', subjectEl.value);
       // Import all: the server keeps every question found in the file instead of the first N.
       if (importAll) fd.append('import_all', 'true');
       else fd.append('question_count', String(questionCount));

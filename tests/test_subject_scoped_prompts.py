@@ -367,3 +367,19 @@ def test_lesson_save_gets_the_chat_subject(db):
     sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_s1", "Physics")
     assert rag_routes._thread_subject_for_save("user_1_conv_s1") == "Physics"
     assert rag_routes._thread_subject_for_save("user_1_conv_none") is None
+
+
+# --- Quiz subject (label only) -------------------------------------------------------------
+
+def test_quiz_subject_is_stored_and_listed_in_one_lookup(db):
+    assert sp.set_content_subject(sp.KIND_ASSESSMENT, 7, "physics") == "Physics"
+    sp.set_content_subject(sp.KIND_ASSESSMENT, 8, "Mathematics")
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "7", "Chemistry")  # other kind, same ref: separate
+    assert sp.content_subjects(sp.KIND_ASSESSMENT, [7, 8, 9]) == {"7": "Physics", "8": "Math"}
+    assert sp.content_subjects(sp.KIND_ASSESSMENT, []) == {}
+
+
+def test_quiz_generation_takes_no_subject():
+    """The quiz Subject select is a label: generation gets no subject, so questions are unchanged."""
+    quiz_tasks = pytest.importorskip("app.tasks.quiz_pdf_tasks")
+    assert "subject" not in pyinspect.signature(quiz_tasks.enqueue_or_run_pdf_quiz).parameters

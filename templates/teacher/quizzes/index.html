@@ -14,6 +14,19 @@
     <button type="button" class="td-stab" data-quiz-tab="published" id="tdQuizTabPublished" onclick="tdQuizzes.setTab('published')">Published</button>
     <button type="button" class="td-stab" data-quiz-tab="draft" id="tdQuizTabDrafts" onclick="tdQuizzes.setTab('draft')">Drafts</button>
   </div>
+  <label class="td-sort">Subject:
+    <select id="tdQuizSubjectFilter" aria-label="Filter quizzes by subject" onchange="tdQuizzes.render()">
+      <option value="">All</option>
+      <option value="Math">Mathematics</option>
+      <option value="Physics">Physics</option>
+      <option value="Chemistry">Chemistry</option>
+      <option value="Biology">Biology</option>
+      <option value="Science">Science</option>
+      <option value="English">English</option>
+      <option value="History">History</option>
+      <option value="General">General</option>
+    </select>
+  </label>
   <label class="td-sort">Sort:
     <select id="tdQuizSort" aria-label="Sort quizzes" onchange="tdQuizzes.render()">
       <option value="latest">Latest</option>

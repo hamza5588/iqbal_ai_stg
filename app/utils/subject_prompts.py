@@ -17,10 +17,10 @@ The legacy global rows are copied to Mathematics once (``migrate_global_prompts_
 are kept in step with Mathematics on every admin save/reset, so rolling back to the old code
 still finds the current Mathematics prompt.
 
-The subject of a chat thread is stored in ``content_subjects`` (set from the lesson Subject
+The subject of a chat thread (and, as a plain label, of a quiz) is stored in ``content_subjects`` (set from the lesson Subject
 select at upload, or by a chat request). Any failure reading it means "no subject", i.e. the
-Mathematics prompt - today's behaviour. AI Guided Practice, Learning Chat and quizzes are not
-subject-scoped and keep their built-in prompts.
+Mathematics prompt - today's behaviour. AI Guided Practice, Learning Chat and quiz generation are
+not subject-scoped and keep their built-in prompts.
 """
 import logging
 from typing import Dict, List, Optional, Tuple
@@ -48,6 +48,7 @@ RAG_NO_PDF_KEY = "rag_chat_system_body_no_pdf"
 LEGACY_GLOBAL_KEYS = (RAG_WITH_PDF_KEY, RAG_NO_PDF_KEY)
 
 KIND_RAG_THREAD = "rag_thread"
+KIND_ASSESSMENT = "assessment"  # quiz Subject select: a label only, generation is unchanged
 
 _ALIASES: Dict[str, str] = {v.lower(): v for v, _ in SUBJECTS}
 _ALIASES.update({label.lower(): v for v, label in SUBJECTS})
@@ -127,7 +128,7 @@ def _db():
 
 
 def get_content_subject(kind: str, ref) -> Optional[str]:
-    """Stored subject of a chat thread, or None. Never raises (a savepoint isolates failures)."""
+    """Stored subject of a chat thread or quiz, or None. Never raises (a savepoint isolates failures)."""
     if ref is None or str(ref).strip() == "":
         return None
     try:
@@ -145,7 +146,7 @@ def get_content_subject(kind: str, ref) -> Optional[str]:
 
 
 def set_content_subject(kind: str, ref, subject) -> Optional[str]:
-    """Store the subject of a chat thread. Returns the canonical subject saved, or None."""
+    """Store the subject of a chat thread or quiz. Returns the canonical subject saved, or None."""
     subj = normalize_subject(subject)
     if not subj or ref is None or str(ref).strip() == "":
         return None
@@ -165,9 +166,28 @@ def set_content_subject(kind: str, ref, subject) -> Optional[str]:
                 db.add(ContentSubject(kind=kind, ref=str(ref), subject=subj))
         db.commit()
         return subj
-    except Exception as e:  # noqa: BLE001 - never block an upload/chat on this
+    except Exception as e:  # noqa: BLE001 - never block an upload/chat/quiz on this
         logger.warning("Could not save subject %s for %s %s: %s", subj, kind, ref, e)
         return None
+
+
+def content_subjects(kind: str, refs) -> Dict[str, str]:
+    """{ref: subject} for many objects in one query (e.g. the teacher's quiz list). Never raises."""
+    keys = [str(r) for r in refs or [] if r is not None and str(r).strip()]
+    if not keys:
+        return {}
+    try:
+        db = _db()
+        with db.begin_nested():
+            rows = (
+                db.query(ContentSubject.ref, ContentSubject.subject)
+                .filter(ContentSubject.kind == kind, ContentSubject.ref.in_(keys))
+                .all()
+            )
+        return {ref: normalize_subject(subj) or subj for ref, subj in rows}
+    except Exception as e:  # noqa: BLE001 - a list must still load without subjects
+        logger.warning("Could not read subjects for %s: %s", kind, e)
+        return {}
 
 
 def thread_subject(thread_id) -> Optional[str]:
