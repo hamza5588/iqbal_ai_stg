@@ -72,6 +72,17 @@ def test_equation_without_equals_zero():
     assert build_graph(["x^2 + y^2 - 20"])["curves"][0]["kind"] == "implicit"
 
 
+def test_label_of_an_expression_without_equals():
+    labels = [c["label"] for c in build_graph(["x^2 + y^2 - 20", "x + y - 6"])["curves"]]
+    assert labels == ["x² + y² = 20", "x + y = 6"]
+
+
+def test_crossings_replace_intercept_labels():
+    points = build_graph(["y = 4x^2 - 72x + 320", "y = 192"])["points"]
+    assert {(p["x"], p["y"]) for p in points if p["kind"] == "crossing"} == {(2.0, 192.0), (16.0, 192.0)}
+    assert not [p for p in points if p["kind"] == "intercept"]
+
+
 def test_worked_values_are_not_mistaken_for_curves():
     reply = "At x = 2, y = 5 and the table is complete."
     assert finalize_graphs(reply, "graph dikhao") == reply

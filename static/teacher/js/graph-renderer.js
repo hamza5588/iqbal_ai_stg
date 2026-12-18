@@ -14,6 +14,11 @@
   // Numbers, x, y, operators and these functions only: never anything else from a message.
   var SAFE = /^(?:\d+(?:\.\d+)?(?:e-?\d+)?|asin|acos|atan|sin|cos|tan|sqrt|abs|exp|ln|[xy]|[-+*/^()])+$/;
   var loading = null;
+  // Light grid and grey numbers: the curves and the marked points are what the eye should find first.
+  var AXIS_TICKS = {
+    strokeColor: '#e2e8f0', strokeOpacity: 1, minorTicks: 0,
+    label: { fontSize: 11, strokeColor: '#64748b', cssClass: 'iq-tick', highlightCssClass: 'iq-tick' }
+  };
   var nextId = 0;
 
   function loadLibrary() {
@@ -58,12 +63,13 @@
       keepaspectratio: !!g.equal,
       axis: true,
       showCopyright: false,
-      showNavigation: true,
+      showNavigation: false, // zoom with Shift + wheel or two fingers; the arrow bar only cluttered the picture
+      resize: { enabled: false }, // see keepSize(): the built-in one misses a resize while hidden
       pan: { enabled: true, needShift: false, needTwoFingers: true },
       zoom: { wheel: true, needShift: true, pinch: true },
       defaultAxes: {
-        x: { name: 'x', withLabel: true, label: { position: 'rt', offset: [-8, 14] } },
-        y: { name: 'y', withLabel: true, label: { position: 'rt', offset: [10, -4] } }
+        x: { name: 'x', withLabel: true, strokeColor: '#475569', label: { position: 'rt', offset: [-8, 14], cssClass: 'iq-axis-name' }, ticks: AXIS_TICKS },
+        y: { name: 'y', withLabel: true, strokeColor: '#475569', label: { position: 'rt', offset: [10, -4], cssClass: 'iq-axis-name' }, ticks: AXIS_TICKS }
       }
     });
     g.curves.forEach(function (c, i) {
@@ -84,10 +90,23 @@
         size: 2.5,
         highlight: false,
         color: p.kind === 'crossing' ? '#7c3aed' : '#111827',
-        label: { fontSize: 12, offset: p.kind === 'turning' ? [8, -12] : [8, 12], highlight: false }
+        strokeColor: '#fff',
+        strokeWidth: 1.5,
+        label: { fontSize: 12, offset: p.kind === 'turning' ? [8, -12] : [8, 12], highlight: false,
+          cssClass: 'iq-point-label', highlightCssClass: 'iq-point-label' }
       });
     });
     return board;
+  }
+
+  /** Fit the drawing to its box again after the box changed, also when that happened on a hidden tab. */
+  function keepSize(board, area) {
+    if (typeof ResizeObserver !== 'function') return;
+    new ResizeObserver(function () {
+      var w = area.clientWidth, h = area.clientHeight;
+      if (!w || !h || (Math.abs(w - board.canvasWidth) < 2 && Math.abs(h - board.canvasHeight) < 2)) return;
+      board.resizeContainer(w, h, true);
+    }).observe(area);
   }
 
   /** Placeholder for one block; draw() fills it once the message is on the page. */
@@ -126,7 +145,7 @@
     if (!g) return;
     host.setAttribute('data-drawn', '1');
     try {
-      draw(JXG, host, g);
+      keepSize(draw(JXG, host, g), host.querySelector('.iq-graph-board'));
     } catch (e) {
       console.warn('Graph could not be drawn:', e);
       host.classList.add('iq-graph-failed');

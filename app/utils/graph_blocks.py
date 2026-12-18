@@ -470,6 +470,9 @@ def _label(text: str, curve: Dict[str, Any]) -> str:
     s = re.sub(r"\s+", " ", s.replace("*", "·")).strip()
     s = re.sub(r"\s*([+=])\s*", r" \1 ", s)
     s = re.sub(r"(?<=[\w)⁰¹²³⁴⁵⁶⁷⁸⁹])\s*-\s*", " − ", s).replace("-", "−").strip()
+    if "=" not in s and "y" in s:  # "x + y - 6" stands for "x + y - 6 = 0": show it as "x + y = 6"
+        m = re.match(r"^(.*\S)\s+([+−])\s+(\d+(?:\.\d+)?)$", s)
+        s = f"{m.group(1)} = {'' if m.group(2) == '−' else '−'}{m.group(3)}" if m else f"{s} = 0"
     if curve["kind"] != "function":
         return s
     if re.search(r"=\s*0$", s) and "y" not in s:
@@ -592,10 +595,11 @@ def build_graph(spec: Any) -> Dict[str, Any]:
         else:
             roots = _scan_roots(curve["node"], -10.0, 10.0)
         roots = [r for r in roots if abs(r) <= 1e4][:8]
-        if len(crossings) > 3:
-            roots = []  # sin and cos together: the crossings are the point, more labels would collide
-        for r in roots:
-            mark(r, 0.0, "intercept")
+        # Where curves cross, the crossings answer the question; intercept labels would only crowd them.
+        label_intercepts = not crossings
+        if label_intercepts:
+            for r in roots:
+                mark(r, 0.0, "intercept")
         if turning:
             mark(*turning, "turning")
             xs.append(turning[0])
@@ -604,7 +608,8 @@ def build_graph(spec: Any) -> Dict[str, Any]:
             xs += roots
         at_zero = _value(curve["node"], 0.0)
         if not turning and at_zero is not None:
-            mark(0.0, at_zero, "intercept")
+            if label_intercepts:
+                mark(0.0, at_zero, "intercept")
             ys.append(at_zero)
 
     centre = (min(xs) + max(xs)) / 2 if xs else 0.0
