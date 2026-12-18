@@ -1897,35 +1897,6 @@ def _tutor_excerpt(version: AIGPPdfVersion, main: AIGPTopic, sub: AIGPTopic) -> 
     return text[:4000]
 
 
-def version_subject(version: Optional[AIGPPdfVersion]) -> Optional[str]:
-    """Subject of a Target PDF: its chat thread's subject, else its quiz/diagnostic's; None -> Mathematics."""
-    from app.utils import subject_prompts
-
-    if version is None:
-        return None
-    return (
-        subject_prompts.get_content_subject(subject_prompts.KIND_RAG_THREAD, version.rag_thread_id)
-        or subject_prompts.get_content_subject(subject_prompts.KIND_ASSESSMENT, version.assessment_id)
-    )
-
-
-def tutor_admin_prompt(version: Optional[AIGPPdfVersion]) -> Optional[str]:
-    """The admin AI Guided Practice tutor prompt for this PDF's subject (falls back to
-    Mathematics); None when no admin set one - the built-in tutor rules then apply alone."""
-    from app.utils import subject_prompts
-
-    try:
-        subject = version_subject(version)
-        text, source = subject_prompts.resolve_subject_setting(
-            subject_prompts._db(), subject_prompts.AIGP_TUTOR_KEY, subject
-        )
-        logger.info("AI Guided Practice tutor prompt: subject=%s source=%s", subject or "-", source or "none")
-        return text
-    except Exception as exc:  # noqa: BLE001 - never block the tutor on the admin prompt
-        logger.warning("AI Guided Practice admin tutor prompt unavailable: %s", exc)
-        return None
-
-
 def tutor_reply(student_id: int, session_id: int, position: int, message: str, api_key: str = "") -> dict:
     """PDF-grounded tutor for one question of the student's session.
 
@@ -2000,10 +1971,8 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
             "which is INCORRECT; the correct option is already shown to them. Do not praise their "
             "choice. Explain why the correct option is right and where their choice went wrong."
         )
-    admin_prompt = tutor_admin_prompt(version)
     reply = tutor_service.tutor_chat(message, api_key=api_key, mode="deficiency", context=context,
-                                     history=history, solved=answered, review_wrong=answered_wrong,
-                                     admin_prompt=admin_prompt)
+                                     history=history, solved=answered, review_wrong=answered_wrong)
     if not answered and _reveals_current_mcq_answer(reply, current_q):
         logger.warning("AI Guided Practice tutor answer leak blocked (session %s, q %s)", session.id, item.position)
         retry_context = (
@@ -2013,8 +1982,7 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
         )
         try:
             reply = tutor_service.tutor_chat(message, api_key=api_key, mode="deficiency",
-                                             context=retry_context, history=history, solved=False,
-                                             admin_prompt=admin_prompt)
+                                             context=retry_context, history=history, solved=False)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Tutor leak-rewrite failed: %s", exc)
             reply = ""

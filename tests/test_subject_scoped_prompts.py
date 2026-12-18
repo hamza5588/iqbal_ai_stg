@@ -1,4 +1,5 @@
-"""Subject-scoped admin system prompts (RAG chat with/without PDF, AI Guided Practice tutor).
+"""Subject-scoped admin system prompts for the teacher PDF chat (Mathematics = default prompt;
+other subjects get their own teaching prompt plus code-owned tool instructions).
 
 In-memory SQLite with get_db patched everywhere it is read, so nothing reaches a file database.
 """
@@ -109,8 +110,6 @@ def test_fallback_order_subject_then_math_then_legacy_then_none(db):
     _setting(db, "rag_chat_system_body_with_pdf__Physics", "PHYSICS BODY")
     assert sp.resolve_subject_setting(db, sp.RAG_WITH_PDF_KEY, "physics") == ("PHYSICS BODY", "subject")
     assert sp.resolve_subject_setting(db, sp.RAG_WITH_PDF_KEY, "Chemistry")[1] == "math_fallback"
-    # The AIGP tutor key has no legacy global value.
-    assert sp.resolve_subject_setting(db, sp.AIGP_TUTOR_KEY, "Physics") == (None, None)
 
 
 def test_runtime_template_lookup_uses_subject_then_code_default(db):
@@ -125,7 +124,7 @@ def test_runtime_template_lookup_uses_subject_then_code_default(db):
     assert get(rag_service.RAG_SYSTEM_SETTING_KEY_NO_PDF, "Physics") == LEGACY_NO
 
 
-# --- Subject of a thread / quiz -----------------------------------------------------------
+# --- Subject of a chat thread ------------------------------------------------------------
 
 def test_content_subject_store_and_switch(db):
     assert sp.thread_subject("t1") is None
@@ -135,8 +134,8 @@ def test_content_subject_store_and_switch(db):
     assert sp.thread_subject("t1") == "Physics"
     assert sp.set_content_subject(sp.KIND_RAG_THREAD, "t1", "Nonsense") is None
     assert sp.thread_subject("t1") == "Physics"
-    assert sp.set_content_subject(sp.KIND_ASSESSMENT, 7, "Chemistry") == "Chemistry"
-    assert sp.get_content_subject(sp.KIND_ASSESSMENT, "7") == "Chemistry"
+    assert sp.set_content_subject(sp.KIND_RAG_THREAD, "t2", "Chemistry") == "Chemistry"
+    assert sp.get_content_subject(sp.KIND_RAG_THREAD, "t2") == "Chemistry"
     assert db.query(ContentSubject).count() == 2
 
 
@@ -203,15 +202,51 @@ def test_math_chat_keeps_migrated_prompt_and_grounding_order(chat_env):
     assert 0 < i_fmt < i_teacher < i_ground
 
 
-def test_physics_thread_uses_physics_prompt_and_switches_back(chat_env):
+def test_math_chat_never_gets_the_extra_tool_block(chat_env):
+    text = _try_system_text("user_1_conv_1", True)
+    assert text.startswith("LEGACY with-PDF body for book.pdf user_1_conv_1")
+    assert "<tool_usage>" not in text
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_1", "Math")
+    assert "<tool_usage>" not in _try_system_text("user_1_conv_1", True)
+
+
+def test_math_with_nothing_saved_is_the_builtin_default_unchanged(db, monkeypatch):
+    monkeypatch.setattr(rag_service, "_LOAD_TEST_MODE", False)
+    monkeypatch.setattr(rag_service, "_get_thread_metadata_from_db",
+                        lambda tid: {"filename": "book.pdf", "num_pages": 3})
+    text = _try_system_text("user_1_conv_0", True)
+    head = rag_service.DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF.split("{page_info}")[0].replace("{filename}", "book.pdf")
+    assert text.startswith(head)
+    assert "<tool_usage>" not in text
+
+
+def test_physics_prompt_gets_tool_instructions_appended(chat_env):
     sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_2", "Physics")
-    text = _try_system_text("user_1_conv_2", True)
+    text = _try_system_text("user_1_conv_2", True, custom_prompt="Teacher pref")
     assert text.startswith("PHYSICS with book.pdf in user_1_conv_2")
-    assert rag_service.RAG_DOCUMENT_GROUNDING_INSTRUCTIONS in text
-    # No-PDF field has no Physics override -> Mathematics.
-    assert _try_system_text("user_1_conv_2", False).startswith(LEGACY_NO)
-    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_2", "Math")
-    assert _try_system_text("user_1_conv_2", True).startswith("LEGACY with-PDF")
+    tools = text.index("<tool_usage>")
+    assert "thread_id='user_1_conv_2'" in text[tools:]
+    assert "update_lesson_tool" in text[tools:] and "finalize_lesson_tool" in text[tools:]
+    assert "{thread_id}" not in text and "{filename}" not in text
+    # Order: subject prompt -> tool block -> formatting -> teacher -> grounding.
+    i_fmt = text.index(rag_service.RAG_REPLY_FORMATTING_INSTRUCTIONS)
+    i_teacher = text.index("Teacher additional instructions:\nTeacher pref")
+    i_ground = text.index(rag_service.RAG_DOCUMENT_GROUNDING_INSTRUCTIONS)
+    assert 0 < tools < i_fmt < i_teacher < i_ground
+
+
+def test_subject_without_own_prompt_uses_math_unchanged(chat_env):
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_3", "Chemistry")
+    text = _try_system_text("user_1_conv_3", True)
+    assert text.startswith("LEGACY with-PDF body") and "<tool_usage>" not in text
+
+
+def test_no_pdf_chat_is_always_the_mathematics_prompt(chat_env):
+    _setting(chat_env, "rag_chat_system_body_no_pdf__Physics", "STALE PHYSICS NO-PDF")
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_4", "Physics")
+    assert _try_system_text("user_1_conv_4", False).startswith(LEGACY_NO)
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_4", "Math")
+    assert _try_system_text("user_1_conv_4", True).startswith("LEGACY with-PDF")
 
 
 # --- Admin endpoints -----------------------------------------------------------------------
@@ -239,20 +274,28 @@ def admin(db):
 def test_admin_get_shows_existing_prompts_under_mathematics(db, admin):
     _legacy(db)
     data, status = admin(admin_routes.get_rag_system_prompt)
-    assert status == 200 and data["subject"] == "Math" and data["subject_label"] == "Mathematics"
+    assert status == 200 and data["subject"] == "Math" and data["is_default_subject"] is True
     assert data["prompt_with_pdf"] == LEGACY_WITH and data["sources"]["prompt_with_pdf"] == "subject"
-    assert data["prompt_aigp_tutor"] == "" and data["sources"]["prompt_aigp_tutor"] == "default"
+    assert data["prompt_no_pdf"] == LEGACY_NO
+    assert "prompt_aigp_tutor" not in data
     assert _value(db, "rag_chat_system_body_with_pdf__Math") == LEGACY_WITH  # migrated on read
 
+    # Another subject shows only its own prompt: empty means "uses Mathematics".
     data, _ = admin(admin_routes.get_rag_system_prompt, query={"subject": "Physics"})
-    assert data["subject"] == "Physics"
-    assert data["prompt_with_pdf"] == LEGACY_WITH and data["sources"]["prompt_with_pdf"] == "math_fallback"
+    assert data["subject"] == "Physics" and data["is_default_subject"] is False
+    assert data["prompt_with_pdf"] == "" and data["sources"]["prompt_with_pdf"] == "math_fallback"
+    assert "prompt_no_pdf" not in data
+    assert data["subject_statuses"]["Math"] == "default" and data["subject_statuses"]["Physics"] == "math"
 
 
-def test_admin_get_with_nothing_saved_shows_code_defaults(db, admin):
-    data, _ = admin(admin_routes.get_rag_system_prompt, query={"subject": "Chemistry"})
+def test_admin_get_with_nothing_saved(db, admin):
+    data, _ = admin(admin_routes.get_rag_system_prompt)
     assert data["prompt_with_pdf"] == rag_service.DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF
     assert data["using_defaults_with_pdf"] is True
+    data, _ = admin(admin_routes.get_rag_system_prompt, query={"subject": "Chemistry"})
+    assert data["prompt_with_pdf"] == ""
+    # The tool block's tokens come out of a subject's budget.
+    assert data["max_prompt_tokens"] < data["limits"]["max_system_body_tokens_estimated"]
 
 
 def test_admin_unknown_subject_is_rejected(db, admin):
@@ -263,39 +306,38 @@ def test_admin_unknown_subject_is_rejected(db, admin):
 def test_admin_save_and_load_per_subject(db, admin):
     _legacy(db)
     data, status = admin(admin_routes.set_rag_system_prompt, "POST", json={
-        "subject": "Physics", "prompt_with_pdf": "PHY PDF", "prompt_no_pdf": "", "prompt_aigp_tutor": "PHY TUTOR",
+        "subject": "Physics", "prompt_with_pdf": "PHY PDF", "prompt_no_pdf": "IGNORED",
     })
     assert status == 200 and data["subject"] == "Physics"
     assert _value(db, "rag_chat_system_body_with_pdf__Physics") == "PHY PDF"
-    assert _value(db, "rag_chat_system_body_no_pdf__Physics") is None
-    assert _value(db, "aigp_tutor_system_body__Physics") == "PHY TUTOR"
+    assert _value(db, "rag_chat_system_body_no_pdf__Physics") is None  # only Mathematics has this field
     assert _value(db, sp.RAG_WITH_PDF_KEY) == LEGACY_WITH  # other subjects never touch the mirror
 
     physics, _ = admin(admin_routes.get_rag_system_prompt, query={"subject": "Physics"})
     math, _ = admin(admin_routes.get_rag_system_prompt, query={"subject": "Math"})
-    assert physics["prompt_with_pdf"] == "PHY PDF"
-    assert physics["prompt_no_pdf"] == LEGACY_NO and physics["sources"]["prompt_no_pdf"] == "math_fallback"
-    assert math["prompt_with_pdf"] == LEGACY_WITH and math["prompt_aigp_tutor"] == ""
+    assert physics["prompt_with_pdf"] == "PHY PDF" and physics["sources"]["prompt_with_pdf"] == "subject"
+    assert physics["subject_statuses"]["Physics"] == "own"
+    assert math["prompt_with_pdf"] == LEGACY_WITH
 
 
-def test_admin_math_save_keeps_legacy_mirror_and_omitted_fields(db, admin):
+def test_admin_math_save_keeps_legacy_mirror(db, admin):
     _legacy(db)
-    _setting(db, "aigp_tutor_system_body__Math", "MATH TUTOR")
-    # An older client sends no subject and no AIGP field: Mathematics, and the tutor prompt stays.
+    # An older client sends no subject: Mathematics.
     _, status = admin(admin_routes.set_rag_system_prompt, "POST",
                       json={"prompt_with_pdf": "MATH v2", "prompt_no_pdf": LEGACY_NO})
     assert status == 200
     assert _value(db, "rag_chat_system_body_with_pdf__Math") == "MATH v2"
     assert _value(db, sp.RAG_WITH_PDF_KEY) == "MATH v2"
-    assert _value(db, "aigp_tutor_system_body__Math") == "MATH TUTOR"
 
 
 def test_admin_reset_one_subject(db, admin):
     _legacy(db)
     admin(admin_routes.set_rag_system_prompt, "POST", json={"subject": "Physics", "prompt_with_pdf": "PHY"})
+    _setting(db, "rag_chat_system_body_no_pdf__Physics", "STALE")
     _, status = admin(admin_routes.delete_rag_system_prompt, "DELETE", query={"subject": "Physics"})
     assert status == 200
     assert _value(db, "rag_chat_system_body_with_pdf__Physics") is None
+    assert _value(db, "rag_chat_system_body_no_pdf__Physics") is None
     assert _value(db, "rag_chat_system_body_with_pdf__Math") == LEGACY_WITH  # Math untouched
     admin(admin_routes.delete_rag_system_prompt, "DELETE", query={"subject": "Math"})
     assert _value(db, "rag_chat_system_body_with_pdf__Math") is None
@@ -306,65 +348,18 @@ def test_admin_reset_one_subject(db, admin):
 
 def test_admin_oversized_prompt_is_rejected_not_truncated(db, admin, monkeypatch):
     monkeypatch.setenv("GROQ_MODEL_CONTEXT_WINDOW_TOKENS", "1000")  # max body floors at 4096 tokens
-    max_tok = admin_routes.get_rag_admin_system_prompt_limits()["max_system_body_tokens_estimated"]
+    data, _ = admin(admin_routes.get_rag_system_prompt, query={"subject": "Physics"})
+    max_tok = data["max_prompt_tokens"]
     huge = "x" * ((max_tok + 10) * 4)
     data, status = admin(admin_routes.set_rag_system_prompt, "POST",
-                         json={"subject": "Physics", "prompt_with_pdf": "ok", "prompt_aigp_tutor": huge})
+                         json={"subject": "Physics", "prompt_with_pdf": huge})
     assert status == 400
-    assert data["code"] == "RAG_PROMPT_TOO_LONG" and data["field"] == "prompt_aigp_tutor"
+    assert data["code"] == "RAG_PROMPT_TOO_LONG" and data["field"] == "prompt_with_pdf"
     assert "reduce the prompt size" in data["error"]
     assert db.query(SystemSettings).count() == 0  # nothing saved, nothing truncated
 
 
-# --- AI Guided Practice tutor -----------------------------------------------------------------
-
-def test_aigp_tutor_prompt_follows_target_pdf_subject(db):
-    from app.services.lms import ai_guided_practice_service as aigp
-
-    _setting(db, "aigp_tutor_system_body__Math", "MATH TUTOR")
-    _setting(db, "aigp_tutor_system_body__Physics", "PHYSICS TUTOR")
-    version = SimpleNamespace(rag_thread_id="user_1_conv_9", assessment_id=42)
-    assert aigp.tutor_admin_prompt(version) == "MATH TUTOR"  # no subject -> Mathematics
-    sp.set_content_subject(sp.KIND_ASSESSMENT, 42, "Physics")
-    assert aigp.tutor_admin_prompt(version) == "PHYSICS TUTOR"
-    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_9", "Chemistry")
-    assert aigp.tutor_admin_prompt(version) == "MATH TUTOR"  # thread subject wins; Chemistry -> Math
-
-
-def test_tutor_chat_puts_admin_prompt_before_builtin_rules(monkeypatch):
-    from app.services.lms import tutor_service
-
-    seen = {}
-
-    class FakeModel:
-        def invoke(self, msgs, *a, **k):
-            seen["system"] = msgs[0]["content"] if isinstance(msgs[0], dict) else msgs[0].content
-            return SimpleNamespace(content="Try listing what you know first.")
-
-    import app.utils.llm_factory as llm_factory
-
-    monkeypatch.setattr(llm_factory, "get_chat_model", lambda *a, **k: FakeModel())
-    tutor_service.tutor_chat("help", api_key="k", mode="deficiency", context="CTX",
-                             history=[], solved=False, admin_prompt="ADMIN PHYSICS TUTOR")
-    if "system" not in seen:
-        pytest.skip("tutor_chat did not reach the patched model in this environment")
-    system = seen["system"]
-    assert system.startswith("ADMIN PHYSICS TUTOR")
-    assert system.index("ADMIN PHYSICS TUTOR") < system.index(tutor_service.DEFICIENCY_TUTOR_PROMPT[:60])
-    assert "Context:\nCTX" in system
-
-
-# --- Target PDF uploads (admin diagnostic) and lesson save ---------------------------------
-
-def test_target_pdf_upload_tags_thread_and_diagnostic_subject(db):
-    from app.routes import lms_routes
-
-    lms_routes._tag_target_pdf_subject("Physics", ["user_1_conv_t1", None], 70)
-    assert sp.thread_subject("user_1_conv_t1") == "Physics"
-    assert sp.get_content_subject(sp.KIND_ASSESSMENT, 70) == "Physics"
-    lms_routes._tag_target_pdf_subject("", ["user_1_conv_t2"])  # no subject sent: nothing stored
-    assert sp.thread_subject("user_1_conv_t2") is None
-
+# --- Lesson save ----------------------------------------------------------------------------
 
 def test_lesson_save_gets_the_chat_subject(db):
     from app.routes import rag_routes

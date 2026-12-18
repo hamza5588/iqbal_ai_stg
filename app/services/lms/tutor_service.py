@@ -375,12 +375,9 @@ def tutor_chat(
     assist_level: Optional[int] = None,
     solved: bool = False,
     review_wrong: bool = False,
-    admin_prompt: Optional[str] = None,
 ) -> str:
     """``review_wrong`` (AI Guided Practice only): the student answered incorrectly and
-    already sees the key - explain it without the solved-mode praise of their pick.
-    ``admin_prompt`` (AI Guided Practice only): the subject's admin tutor prompt. It goes first;
-    the built-in tutor rules (answer-leak guard, Mode A/B) follow it and win on any conflict."""
+    already sees the key - explain it without the solved-mode praise of their pick."""
     if not api_key:
         api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
     if not api_key:
@@ -399,11 +396,6 @@ def tutor_chat(
         system = DEFICIENCY_SOLVED_TUTOR_PROMPT if solved else DEFICIENCY_TUTOR_PROMPT
     else:
         system = STUDENT_TUTOR_PROMPT
-    if admin_prompt and admin_prompt.strip():
-        system = (
-            f"{admin_prompt.strip()}\n\n---\n\nThe platform rules below take precedence over the "
-            f"instructions above if they conflict.\n\n{system}"
-        )
     if context:
         system += f"\n\nContext:\n{context}"
 

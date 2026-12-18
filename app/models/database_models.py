@@ -665,9 +665,9 @@ class RAGChatWorkspace(Base):
 
 class ContentSubject(Base):
     """
-    The subject an action was started with (lesson Subject select / quiz Subject select), so the
-    matching subject-scoped admin system prompt is used. kind: 'rag_thread' (ref = thread_id) or
-    'assessment' (ref = assessment id). A new table instead of new columns: create_all adds it,
+    The subject a teacher PDF chat was started with (lesson Subject select), so the matching
+    subject-scoped admin system prompt is used. kind: 'rag_thread' (ref = thread_id); the kind
+    column leaves room for other content later. A new table instead of new columns: create_all adds it,
     and app/utils/subject_prompts.py treats a missing row or table as "no subject".
     """
     __tablename__ = 'content_subjects'

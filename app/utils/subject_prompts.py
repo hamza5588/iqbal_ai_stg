@@ -1,11 +1,13 @@
 """
-Subject-scoped admin system prompts.
+Subject-scoped admin system prompts for the teacher PDF chat (/api/rag/chat).
 
-Admins keep one set of system prompts per subject (same vocabulary as the teacher's lesson
-Subject select): the RAG chat bodies (with PDF / no PDF) and an optional AI Guided Practice
-tutor prompt. They live in ``system_settings`` under ``<base_key>__<Subject>``.
+Mathematics is the default: its prompts (with PDF / no PDF) are exactly the prompts used before
+subjects existed. Any other subject may get its own "with PDF" teaching prompt; the product tool
+instructions are appended to it in code (rag_service.RAG_SUBJECT_TOOL_INSTRUCTIONS), so whoever
+writes it never needs to know about tools. Prompts live in ``system_settings`` under
+``<base_key>__<Subject>``.
 
-Fallback for a subject with no saved prompt (per field):
+Fallback for a subject with no saved prompt:
     1. ``<base_key>__<Subject>``
     2. ``<base_key>__Math``        Mathematics is the reference subject
     3. ``<base_key>``              legacy global row (pre-subject prompts, = Mathematics)
@@ -15,9 +17,10 @@ The legacy global rows are copied to Mathematics once (``migrate_global_prompts_
 are kept in step with Mathematics on every admin save/reset, so rolling back to the old code
 still finds the current Mathematics prompt.
 
-Which subject an action uses is stored per object in ``content_subjects``: the RAG chat thread
-(set from the lesson Subject select at upload, or by a chat request) and the quiz (assessment).
-Any failure reading it means "no subject", i.e. the Mathematics prompt - today's behaviour.
+The subject of a chat thread is stored in ``content_subjects`` (set from the lesson Subject
+select at upload, or by a chat request). Any failure reading it means "no subject", i.e. the
+Mathematics prompt - today's behaviour. AI Guided Practice, Learning Chat and quizzes are not
+subject-scoped and keep their built-in prompts.
 """
 import logging
 from typing import Dict, List, Optional, Tuple
@@ -41,12 +44,10 @@ FALLBACK_SUBJECT = "Math"
 
 RAG_WITH_PDF_KEY = "rag_chat_system_body_with_pdf"
 RAG_NO_PDF_KEY = "rag_chat_system_body_no_pdf"
-AIGP_TUTOR_KEY = "aigp_tutor_system_body"
 # Base keys that had a global (subject-less) admin value before subjects existed.
 LEGACY_GLOBAL_KEYS = (RAG_WITH_PDF_KEY, RAG_NO_PDF_KEY)
 
 KIND_RAG_THREAD = "rag_thread"
-KIND_ASSESSMENT = "assessment"
 
 _ALIASES: Dict[str, str] = {v.lower(): v for v, _ in SUBJECTS}
 _ALIASES.update({label.lower(): v for v, label in SUBJECTS})
@@ -118,15 +119,15 @@ def migrate_global_prompts_to_math(db) -> int:
     return copied
 
 
-# --- Subject of a chat thread / quiz ------------------------------------------------------
+# --- Subject of a chat thread -----------------------------------------------------------
 
-def _db():  # also used by the AIGP tutor lookup
+def _db():
     from app.utils import db as db_module  # looked up at call time (tests patch get_db)
     return db_module.get_db()
 
 
 def get_content_subject(kind: str, ref) -> Optional[str]:
-    """Stored subject of a thread/quiz, or None. Never raises (a savepoint isolates failures)."""
+    """Stored subject of a chat thread, or None. Never raises (a savepoint isolates failures)."""
     if ref is None or str(ref).strip() == "":
         return None
     try:
@@ -144,7 +145,7 @@ def get_content_subject(kind: str, ref) -> Optional[str]:
 
 
 def set_content_subject(kind: str, ref, subject) -> Optional[str]:
-    """Store the subject of a thread/quiz. Returns the canonical subject saved, or None."""
+    """Store the subject of a chat thread. Returns the canonical subject saved, or None."""
     subj = normalize_subject(subject)
     if not subj or ref is None or str(ref).strip() == "":
         return None
@@ -164,7 +165,7 @@ def set_content_subject(kind: str, ref, subject) -> Optional[str]:
                 db.add(ContentSubject(kind=kind, ref=str(ref), subject=subj))
         db.commit()
         return subj
-    except Exception as e:  # noqa: BLE001 - never block an upload/chat/quiz on this
+    except Exception as e:  # noqa: BLE001 - never block an upload/chat on this
         logger.warning("Could not save subject %s for %s %s: %s", subj, kind, ref, e)
         return None
 

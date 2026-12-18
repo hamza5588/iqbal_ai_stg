@@ -991,8 +991,6 @@
       const fd = new FormData();
       fd.append('title', title);
       fd.append('file', file);
-      const subjectEl = document.getElementById('lmsQuizSubject');
-      if (subjectEl && subjectEl.value) fd.append('subject', subjectEl.value);
       // Import all: the server keeps every question found in the file instead of the first N.
       if (importAll) fd.append('import_all', 'true');
       else fd.append('question_count', String(questionCount));
