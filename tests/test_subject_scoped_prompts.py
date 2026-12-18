@@ -208,6 +208,7 @@ def test_math_chat_never_gets_the_extra_tool_block(chat_env):
     assert "<tool_usage>" not in text
     sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_1", "Math")
     assert "<tool_usage>" not in _try_system_text("user_1_conv_1", True)
+    assert "<user_context>" not in _try_system_text("user_1_conv_1", True)
 
 
 def test_math_with_nothing_saved_is_the_builtin_default_unchanged(db, monkeypatch):
@@ -235,10 +236,21 @@ def test_physics_prompt_gets_tool_instructions_appended(chat_env):
     assert 0 < tools < i_fmt < i_teacher < i_ground
 
 
+def test_physics_prompt_tells_the_model_the_user_is_a_teacher(chat_env):
+    # A client prompt that says "never give the final answer" must not stop the teacher
+    # from getting full worked solutions; the code-owned block says who the user is.
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_2", "Physics")
+    text = _try_system_text("user_1_conv_2", True)
+    ctx = text.index("<user_context>")
+    assert text.index("<tool_usage>") < ctx < text.index(rag_service.RAG_REPLY_FORMATTING_INSTRUCTIONS)
+    assert "TEACHER" in text[ctx:] and "final answer" in text[ctx:]
+
+
 def test_subject_without_own_prompt_uses_math_unchanged(chat_env):
     sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_3", "Chemistry")
     text = _try_system_text("user_1_conv_3", True)
     assert text.startswith("LEGACY with-PDF body") and "<tool_usage>" not in text
+    assert "<user_context>" not in text
 
 
 def test_no_pdf_chat_is_always_the_mathematics_prompt(chat_env):
