@@ -1885,6 +1885,8 @@
         const formData = new FormData();
         formData.append('file', file);
         formData.append('create_new_thread', 'true');
+        // Lesson subject selects the subject-scoped admin system prompt for this chat.
+        if (lessonSubject) formData.append('subject', lessonSubject);
         // Do NOT send conversation_id: each upload gets a new conversation and thread (isolated instance)
         updatePpmSteps(0);
         if (progressStatus) progressStatus.textContent = 'Uploading PDF...';

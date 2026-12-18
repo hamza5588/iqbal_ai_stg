@@ -6677,14 +6677,19 @@ def _substitute_rag_system_placeholders(
     )
 
 
-def _get_stored_rag_system_template(setting_key: str) -> Optional[str]:
+def _get_stored_rag_system_template(setting_key: str, subject: Optional[str] = None) -> Optional[str]:
+    """
+    Admin RAG body for the action's subject. No subject (or an unknown one) means Mathematics.
+    Fallback: subject prompt -> Mathematics prompt -> legacy global prompt -> None (the caller
+    then uses the built-in DEFAULT_RAG_CHAT_SYSTEM_BODY_*). See app/utils/subject_prompts.py.
+    """
     try:
-        db = get_db()
-        row = db.query(SystemSettings).filter(SystemSettings.key == setting_key).first()
-        if row and row.value and str(row.value).strip():
-            return str(row.value)
+        from app.utils.subject_prompts import resolve_subject_setting
+
+        text, _source = resolve_subject_setting(get_db(), setting_key, subject)
+        return text
     except Exception as e:
-        logger.warning("Error reading RAG system setting %s: %s", setting_key, e)
+        logger.warning("Error reading RAG system setting %s (subject=%s): %s", setting_key, subject, e)
     return None
 
 
@@ -7334,6 +7339,9 @@ def _chat_build_system_message(
     Build system message (admin + teacher + optional prefetch + summary + turn limits),
     prune conversation, and compute tool-round caps for this user turn.
     """
+    # Subject chosen for this chat (lesson Subject select); None -> Mathematics prompt.
+    from app.utils.subject_prompts import thread_subject as _thread_subject
+    chat_subject = None if _LOAD_TEST_MODE else _thread_subject(thread_id_str)
     if has_document:
         # Get document info from DB
         doc_meta = _get_thread_metadata_from_db(thread_id_str) or {}
@@ -7345,7 +7353,7 @@ def _chat_build_system_message(
             template_src = DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF_LOAD_TEST
         else:
             template_src = (
-                _get_stored_rag_system_template(RAG_SYSTEM_SETTING_KEY_WITH_PDF)
+                _get_stored_rag_system_template(RAG_SYSTEM_SETTING_KEY_WITH_PDF, chat_subject)
                 or DEFAULT_RAG_CHAT_SYSTEM_BODY_WITH_PDF
             )
         rag_body = _substitute_rag_system_placeholders(
@@ -7392,7 +7400,7 @@ def _chat_build_system_message(
                 no_pdf_body = DEFAULT_RAG_CHAT_SYSTEM_BODY_NO_PDF
             else:
                 no_pdf_body = (
-                    _get_stored_rag_system_template(RAG_SYSTEM_SETTING_KEY_NO_PDF)
+                    _get_stored_rag_system_template(RAG_SYSTEM_SETTING_KEY_NO_PDF, chat_subject)
                     or DEFAULT_RAG_CHAT_SYSTEM_BODY_NO_PDF
                 )
             # Every other branch (with-document, and no-document-with-custom-prompt above)

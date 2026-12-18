@@ -454,6 +454,11 @@ def create_quiz_from_pdf():
         creation_mode="pdf_ai",
         time_limit_minutes=time_limit_minutes,
     )
+    # Quiz Subject select (same values as lessons); AI Guided Practice on this quiz's Target PDF
+    # uses that subject's admin tutor prompt. Extraction prompts are not subject-specific.
+    if request.form.get("subject"):
+        from app.utils.subject_prompts import KIND_ASSESSMENT, set_content_subject
+        set_content_subject(KIND_ASSESSMENT, a.id, request.form.get("subject"))
 
     try:
         result = enqueue_or_run_pdf_quiz(

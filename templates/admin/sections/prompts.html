@@ -1,12 +1,29 @@
 {% from 'admin/partials/page_head.html' import page_head %}
 <div id="prompts-section" class="section hidden">
-    {{ page_head('RAG Prompts', 'System instructions for PDF-upload chat (/api/rag/chat). Teacher-level RAG prompts are still prepended when set.', img='ai-chat-bot.png') }}
+    {{ page_head('RAG Prompts', 'System instructions per subject for PDF-upload chat (/api/rag/chat) and the AI Guided Practice tutor. Teacher-level RAG prompts are still added when set.', img='ai-chat-bot.png') }}
 
     <div class="ad-card">
         <p class="ad-help" style="margin:0 0 14px;">User-level RAG prompts from the API are still prepended above this block when set.
             In the &quot;PDF uploaded&quot; field you may use placeholders
             <code class="ad-code">{filename}</code>, <code class="ad-code">{page_info}</code>, <code class="ad-code">{thread_id}</code>
             (for tool calls). <b>Load current</b> shows the active text (including built-in defaults if nothing was saved yet).</p>
+        <div class="ad-field">
+            <label for="rag-prompt-subject">Subject</label>
+            <select id="rag-prompt-subject" onchange="loadRagSystemPrompt()">
+                <option value="General">General</option>
+                <option value="Math" selected>Mathematics</option>
+                <option value="Science">Science</option>
+                <option value="English">English</option>
+                <option value="History">History</option>
+                <option value="Biology">Biology</option>
+                <option value="Chemistry">Chemistry</option>
+                <option value="Physics">Physics</option>
+            </select>
+            <p class="ad-help">The prompts below are used for the subject a teacher picks for that lesson or quiz.
+                A subject with nothing saved uses the <b>Mathematics</b> prompt, and Mathematics uses the built-in defaults.
+                Chats with no subject (e.g. older chats) use Mathematics.</p>
+        </div>
+
         <div id="rag-prompt-limits-box" class="ad-note hidden" style="margin-bottom:18px;">
             <div>
                 <p style="margin:0 0 6px;font-weight:700;">Token budget (Groq / GPT-OSS models)</p>
@@ -33,17 +50,28 @@
             <p class="ad-help">Estimated tokens: <span id="rag-est-no-pdf">0</span> / <span class="rag-max-tok">—</span></p>
         </div>
 
+        <div class="ad-field">
+            <label for="rag-prompt-aigp-tutor">AI Guided Practice tutor (optional)</label>
+            <textarea id="rag-prompt-aigp-tutor" rows="8" class="font-mono"
+                placeholder="Extra tutor instructions for students in AI Guided Practice. Leave empty to use only the built-in tutor rules."
+                oninput="updateRagAdminTokenEstimates()"></textarea>
+            <p class="ad-help">Placed before the built-in tutor rules (which never reveal the answer before the student solves it; those rules win on any conflict).
+                Estimated tokens: <span id="rag-est-aigp-tutor">0</span> / <span class="rag-max-tok">—</span></p>
+        </div>
+
+        <p id="rag-prompt-too-long" class="ad-status-line hidden" role="alert" style="color:#dc2626;font-weight:600;"></p>
+
         <p id="rag-prompt-status" class="ad-status-line"></p>
 
         <div class="ad-form-actions">
             <button type="button" onclick="resetRagSystemPrompt()" class="ad-btn ad-btn-danger-outline" style="margin-right:auto;">
-                <i class="fas fa-undo"></i>Reset to built-in defaults
+                <i class="fas fa-undo"></i>Reset this subject
             </button>
             <button type="button" onclick="loadRagSystemPrompt()" class="ad-btn ad-btn-outline">
                 <i class="fas fa-sync"></i>Load current
             </button>
             <button type="button" onclick="saveRagSystemPrompt()" class="ad-btn ad-btn-primary">
-                <i class="fas fa-save"></i>Save RAG prompts
+                <i class="fas fa-save"></i>Save prompts for this subject
             </button>
         </div>
     </div>
