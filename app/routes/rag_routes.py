@@ -2313,6 +2313,11 @@ def delete_rag_prompt():
         return jsonify({'error': f'Failed to delete prompt: {str(e)}'}), 500
 
 
+def _thread_subject_for_save(thread_id):
+    from app.utils.subject_prompts import thread_subject
+    return thread_subject(thread_id)
+
+
 @bp.route('/thread/<thread_id>/finalized-lesson', methods=['GET'])
 @login_required
 def get_finalized_lesson_route(thread_id):
@@ -2338,6 +2343,8 @@ def get_finalized_lesson_route(thread_id):
             'last_lesson_text': lesson.get('last_lesson_text', ''),
             'lesson_title': lesson.get('lesson_title', ''),
             'lesson_finalized': lesson.get('lesson_finalized', False),
+            # Subject chosen at upload, so "Save Lesson" keeps it when the browser has no details.
+            'subject': _thread_subject_for_save(thread_id),
         })
     except Exception as e:
         logger.error(f"Error getting finalized lesson: {str(e)}")

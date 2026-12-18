@@ -6182,7 +6182,7 @@ Last Updated: ${new Date().toLocaleDateString()}`;
                 // the chat is named after the title the teacher entered, so prefer that.
                 let chatTitle = getCurrentChatThreadTitleForLesson({ noFallback: true });
                 if (/^(new conversation|conversation)$/i.test(chatTitle)) chatTitle = '';
-                pdfData = { title: chatTitle || (data.lesson_title || '').trim() || 'Lesson from RAG', subject: 'General', grade: 'General' };
+                pdfData = { title: chatTitle || (data.lesson_title || '').trim() || 'Lesson from RAG', subject: data.subject || 'General', grade: 'General' };
               }
               if ((data.lesson_title || '').trim() && pdfData && !pdfData.title) {
                 pdfData.title = (data.lesson_title || '').trim();

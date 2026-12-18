@@ -672,7 +672,21 @@
                             {% endfor %}
                         </select>
                     </div>
+                    <div>
+                        <label class="d-label" for="adminDiagSubject">Subject</label>
+                        <select id="adminDiagSubject" class="d-select">
+                            <option value="General">General</option>
+                            <option value="Math" selected>Mathematics</option>
+                            <option value="Science">Science</option>
+                            <option value="English">English</option>
+                            <option value="History">History</option>
+                            <option value="Biology">Biology</option>
+                            <option value="Chemistry">Chemistry</option>
+                            <option value="Physics">Physics</option>
+                        </select>
+                    </div>
                 </div>
+                <p class="d-help">Subject of the Target PDFs: the AI Guided Practice tutor uses that subject's admin tutor prompt (RAG Prompts).</p>
 
                 <div class="ad-step"><span class="ad-step-num">2</span><div><b>Question paper</b></div></div>
                 <div>
@@ -740,6 +754,21 @@
                         <option value="">Select grade…</option>
                     </select>
                     <div id="adminDiagTargetGradePills" class="d-grade-pills" aria-label="Quick grade picker"></div>
+                </div>
+
+                <div>
+                    <label class="d-label" for="adminDiagAddTargetSubject">Subject of these PDFs</label>
+                    <p class="d-help">The AI Guided Practice tutor uses this subject's admin tutor prompt for these PDFs.</p>
+                    <select id="adminDiagAddTargetSubject" class="d-select">
+                        <option value="General">General</option>
+                        <option value="Math" selected>Mathematics</option>
+                        <option value="Science">Science</option>
+                        <option value="English">English</option>
+                        <option value="History">History</option>
+                        <option value="Biology">Biology</option>
+                        <option value="Chemistry">Chemistry</option>
+                        <option value="Physics">Physics</option>
+                    </select>
                 </div>
 
                 <div id="adminDiagAppendDropWrap">

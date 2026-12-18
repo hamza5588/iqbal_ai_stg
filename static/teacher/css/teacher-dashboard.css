@@ -125,7 +125,7 @@ body.td-body { margin: 0; font-family: 'Inter', sans-serif; background: var(--td
 .td-form-grid .full { grid-column: 1 / -1; }
 /* Create Quiz — one compact row: Title | Subject | PDF | MCQs | Duration (upload height ≈ inputs). */
 .td-form-grid.td-quiz-create-grid {
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(0, 1.3fr) minmax(0, 0.85fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.6fr) minmax(0, 0.8fr) minmax(0, 0.7fr);
   grid-template-rows: auto;
   align-items: start;
   column-gap: 14px;
@@ -188,6 +188,11 @@ body.td-body { margin: 0; font-family: 'Inter', sans-serif; background: var(--td
   margin-top: 0;
   font-size: 11px;
   line-height: 1.2;
+  /* One line: a long file name must not wrap out of the 42px box. */
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .td-quiz-pdf-help { margin-top: 10px; }
 .td-check-inline { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--td-ink, #0f172a); cursor: pointer; }

@@ -1873,6 +1873,8 @@
 
     var fd = new FormData();
     appendTargetFiles(fd, files);
+    var addSubjectEl = document.getElementById('adminDiagAddTargetSubject');
+    if (addSubjectEl && addSubjectEl.value) fd.append('subject', addSubjectEl.value);
 
     try {
       var result = await fetch('/api/lms/diagnostics/' + assessmentId + '/target-pdf', {
@@ -1948,6 +1950,8 @@
     var fd = new FormData();
     fd.append('title', title);
     fd.append('grade_level', grade);
+    var diagSubjectEl = document.getElementById('adminDiagSubject');
+    if (diagSubjectEl && diagSubjectEl.value) fd.append('subject', diagSubjectEl.value);
     fd.append('diagnostic_file', diagFile);
     fd.append('progress_job_id', progressJobId);
     appendTargetFiles(fd, targetFiles);

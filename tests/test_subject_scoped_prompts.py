@@ -352,3 +352,23 @@ def test_tutor_chat_puts_admin_prompt_before_builtin_rules(monkeypatch):
     assert system.startswith("ADMIN PHYSICS TUTOR")
     assert system.index("ADMIN PHYSICS TUTOR") < system.index(tutor_service.DEFICIENCY_TUTOR_PROMPT[:60])
     assert "Context:\nCTX" in system
+
+
+# --- Target PDF uploads (admin diagnostic) and lesson save ---------------------------------
+
+def test_target_pdf_upload_tags_thread_and_diagnostic_subject(db):
+    from app.routes import lms_routes
+
+    lms_routes._tag_target_pdf_subject("Physics", ["user_1_conv_t1", None], 70)
+    assert sp.thread_subject("user_1_conv_t1") == "Physics"
+    assert sp.get_content_subject(sp.KIND_ASSESSMENT, 70) == "Physics"
+    lms_routes._tag_target_pdf_subject("", ["user_1_conv_t2"])  # no subject sent: nothing stored
+    assert sp.thread_subject("user_1_conv_t2") is None
+
+
+def test_lesson_save_gets_the_chat_subject(db):
+    from app.routes import rag_routes
+
+    sp.set_content_subject(sp.KIND_RAG_THREAD, "user_1_conv_s1", "Physics")
+    assert rag_routes._thread_subject_for_save("user_1_conv_s1") == "Physics"
+    assert rag_routes._thread_subject_for_save("user_1_conv_none") is None

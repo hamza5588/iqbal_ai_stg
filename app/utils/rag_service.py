@@ -6686,7 +6686,11 @@ def _get_stored_rag_system_template(setting_key: str, subject: Optional[str] = N
     try:
         from app.utils.subject_prompts import resolve_subject_setting
 
-        text, _source = resolve_subject_setting(get_db(), setting_key, subject)
+        text, source = resolve_subject_setting(get_db(), setting_key, subject)
+        logger.info(
+            "RAG system prompt: key=%s subject=%s source=%s",
+            setting_key, subject or "-", source or "code_default",
+        )
         return text
     except Exception as e:
         logger.warning("Error reading RAG system setting %s (subject=%s): %s", setting_key, subject, e)

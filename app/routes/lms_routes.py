@@ -1040,6 +1040,20 @@ def admin_remove_diagnostic(assessment_id: int):
         return json_error(str(e), code="validation_error")
 
 
+
+def _tag_target_pdf_subject(subject, thread_ids, assessment_id=None) -> None:
+    """Subject select on Target PDF uploads: AI Guided Practice uses that subject's admin tutor
+    prompt for these PDFs (app/utils/subject_prompts.py). No subject -> Mathematics."""
+    from app.utils.subject_prompts import KIND_ASSESSMENT, KIND_RAG_THREAD, set_content_subject
+
+    if not subject:
+        return
+    for tid in thread_ids or []:
+        set_content_subject(KIND_RAG_THREAD, tid, subject)
+    if assessment_id:
+        set_content_subject(KIND_ASSESSMENT, assessment_id, subject)
+
+
 @bp.route("/diagnostics/from-pdf", methods=["POST"])
 @login_required
 def create_diagnostic_from_pdf():
@@ -1062,6 +1076,7 @@ def create_diagnostic_from_pdf():
         return denied
 
     title = request.form.get("title") or "Diagnostic Assessment"
+    subject = (request.form.get("subject") or "").strip()
     grade_level = (
         request.form.get("grade_level")
         or request.form.get("gradeLevel")
@@ -1135,6 +1150,9 @@ def create_diagnostic_from_pdf():
                         target_filename=first["filename"],
                         target_files=rest,
                         progress_job_id=progress_job_id,
+                    )
+                    _tag_target_pdf_subject(
+                        subject, (result or {}).get("target_thread_ids"), (result or {}).get("assessment_id")
                     )
                     set_progress(
                         progress_job_id,
@@ -1215,6 +1233,7 @@ def upload_diagnostic_target_pdf(assessment_id: int):
         target_files.append(single)
     if not target_files:
         return json_error("At least one target content PDF is required", code="validation_error")
+    subject = (request.form.get("subject") or "").strip()
     try:
         results = []
         seen_names = set()
@@ -1236,6 +1255,7 @@ def upload_diagnostic_target_pdf(assessment_id: int):
             )
         if not results:
             return json_error("No valid PDF files were uploaded", code="validation_error")
+        _tag_target_pdf_subject(subject, [r.get("target_thread_id") for r in results])
         return json_success({"uploaded": results, "target_pdfs": list_diagnostic_target_pdfs(assessment_id, _current_user_id(), is_admin=True)})
     except LMSValidationError as e:
         return json_error(str(e), code="validation_error")
@@ -2793,6 +2813,13 @@ def replace_diagnostic_target_pdf(assessment_id: int, target_pdf_id: int):
     upload = request.files.get("target_file") or request.files.get("file")
     if not upload or not upload.filename:
         return json_error("A replacement PDF is required", code="validation_error")
+    # The replacement keeps the replaced PDF's subject unless a new one is sent.
+    from app.utils.subject_prompts import thread_subject
+
+    subject = (request.form.get("subject") or "").strip()
+    if not subject:
+        old = next((t for t in assessment_service.list_target_pdfs(assessment_id) if t.get("id") == target_pdf_id), None)
+        subject = thread_subject(old.get("rag_thread_id")) if old else None
     with llm_workflow("ai_guided_practice_topic_extraction", user_id=_current_user_id(), user_role="admin"):
         result = replace_target_pdf(
             assessment_id,
@@ -2802,6 +2829,7 @@ def replace_diagnostic_target_pdf(assessment_id: int, target_pdf_id: int):
             upload.filename.strip() or "target.pdf",
             is_admin=True,
         )
+    _tag_target_pdf_subject(subject, [(result or {}).get("target_thread_id")])
     return json_success(result)
 
 

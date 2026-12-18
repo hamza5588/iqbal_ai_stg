@@ -1915,9 +1915,11 @@ def tutor_admin_prompt(version: Optional[AIGPPdfVersion]) -> Optional[str]:
     from app.utils import subject_prompts
 
     try:
-        text, _source = subject_prompts.resolve_subject_setting(
-            subject_prompts._db(), subject_prompts.AIGP_TUTOR_KEY, version_subject(version)
+        subject = version_subject(version)
+        text, source = subject_prompts.resolve_subject_setting(
+            subject_prompts._db(), subject_prompts.AIGP_TUTOR_KEY, subject
         )
+        logger.info("AI Guided Practice tutor prompt: subject=%s source=%s", subject or "-", source or "none")
         return text
     except Exception as exc:  # noqa: BLE001 - never block the tutor on the admin prompt
         logger.warning("AI Guided Practice admin tutor prompt unavailable: %s", exc)
