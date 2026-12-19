@@ -5515,6 +5515,7 @@ Apply only to SUBSTANTIVE answers that state document facts, deliver lecture bod
 • Is every factual claim in the answer supported by the RETURNED EVIDENCE, with honest citations or clear attribution to the document?
 • If evidence does not support a claim, the answer must follow fallback_behavior: state when content is not in the document and only then offer general knowledge as your product rules describe.
 • If evidence WAS returned but the answer is generic filler that never engages with it (e.g. "let me know if you have more questions" instead of using the evidence), that fails the check.
+• A reply saying the answer is not in the document (or offering to answer from general knowledge) FAILS when the evidence covers the topic: it explains the idea, or gives the method, rule, formula or a solved example of the same kind. The user's own numbers need not be printed. The feedback must then name what the evidence covers and ask for a full answer that applies it, citing the pages.
 
 Do not apply these checks to pure UNDERSPECIFIED clarification questions: if the assistant output is only a short clarification question to the user (not a substantive answer), set is_underspecified_clarification=true and passed=true.
 </quality_check>
@@ -5649,6 +5650,39 @@ def _looks_like_filler_non_answer(response_content: str) -> bool:
     return is_short and not has_citation
 
 
+_REFUSAL_REPLY_RE = re.compile(
+    r"not present in the document|could not find this topic in the uploaded document"
+    r"|answer from my own knowledge base",
+    re.I,
+)
+_QUERY_STOPWORDS = frozenset(
+    "about above after again also answer area based been before being both does draw each explain find from give "
+    "graph have here into just like make more most much only other over please show some such than that their "
+    "them then there these they this those through what when where which while will with would your karo kariye "
+    "batao bana banao samjhao chahiye".split()
+)
+
+
+def _refusal_despite_matching_evidence(response_content: str, user_query: str, evidence: str) -> bool:
+    """The reply says "not in the document" although this turn's evidence is about the question.
+
+    QA 19-12-2026: "velocity-time graph of a car accelerating for 10 s" was refused while the
+    chapter's own "Velocity vs. Time Graphs" pages had been retrieved; asked again, it answered.
+    At least three of the question's content words in the evidence send the refusal to the
+    quality gate, which keeps it only when the evidence really does not cover the topic.
+    """
+    text = (response_content or "").strip()
+    if not text or len(text) > 600 or not _REFUSAL_REPLY_RE.search(text):
+        return False
+    body = (evidence or "").lower()
+    if not body.strip():
+        return False
+    terms = {
+        w for w in re.findall(r"[a-z]{4,}", (user_query or "").lower()) if w not in _QUERY_STOPWORDS
+    }
+    return sum(1 for w in terms if w in body) >= 3
+
+
 def _quality_gate_should_escalate(response_content: str, prefetch_evidence_for_eval: str) -> bool:
     """True => pay for the LLM eval this turn. False => skip it (the common case).
 
@@ -5756,7 +5790,14 @@ def _answer_quality_gate_eval_and_maybe_regenerate(
         return response_content, response
     if short_mode_active or token_pressure_active:
         return response_content, response
-    if not _answer_quality_gate_enabled():
+    # A refusal that the turn's own evidence contradicts is checked even when the general
+    # gate is off: it costs one check, and only on such refusals.
+    refusal_recheck = not is_lesson_mode and _refusal_despite_matching_evidence(
+        response_content,
+        last_user_msg_text,
+        _collect_document_evidence_for_quality_gate(conversation_messages, prefetch_evidence_for_eval),
+    )
+    if not refusal_recheck and not _answer_quality_gate_enabled():
         return response_content, response
     load_test_override = os.getenv(
         "RAG_ANSWER_QUALITY_GATE_IN_LOAD_TEST",
@@ -5773,8 +5814,10 @@ def _answer_quality_gate_eval_and_maybe_regenerate(
     # response ignored real evidence. Lesson generation/modification keeps the original
     # unconditional-eval behavior (see docstring above).
     if not is_lesson_mode:
-        if not _quality_gate_should_escalate(response_content, prefetch_evidence_for_eval):
+        if not refusal_recheck and not _quality_gate_should_escalate(response_content, prefetch_evidence_for_eval):
             return response_content, response
+    if refusal_recheck:
+        _mark_step("answer_quality_gate_refusal_recheck")
 
     # Full evaluate→(maybe regen) cycles; e.g. 4 rounds = up to 3 regenerations after failed evals.
     max_rounds = max(2, int(os.getenv(
