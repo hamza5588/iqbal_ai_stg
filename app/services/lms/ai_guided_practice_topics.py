@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -146,6 +146,7 @@ def collect_candidates(
             for j, item in enumerate(re.split(r"\s*[,;•·|]\s*", listed)):
                 found.append((m.start() + j / 100.0, {"title": item, "page": page, "source": "topic_list"}))
         raw.extend(c for _, c in sorted(found, key=lambda x: x[0]))
+    raw = _drop_printed_contents(raw)
     for h in rag_headings or []:
         raw.append({"title": h.get("topic") or h.get("heading") or "", "page": h.get("page"), "source": "heading"})
     seen = set()
@@ -167,12 +168,46 @@ def collect_candidates(
     return out[:_MAX_CANDIDATES]
 
 
-def title_in_page_text(title: str, pages: Dict[int, str], page: Optional[int]) -> Optional[int]:
-    """Page where ``title`` occurs verbatim (normalised), searching ``page`` first."""
+def _drop_printed_contents(raw: List[dict]) -> List[dict]:
+    """Leave out headings read from a printed list of contents ("Chapter Outline").
+
+    A chapter's first page often lists "2.1 ... 2.2 ... 2.3 ..." before the sections
+    start. Kept, the first occurrence won and "2.3 Position vs. Time Graphs" was read
+    from that list page: 28 characters of source, so no practice questions (QA
+    19-12-2026). A page is such a list when at least three of its headings, and most
+    of them, appear again as headings on later pages; those entries are dropped so the
+    sections' own pages are used.
+    """
+    text_items = [c for c in raw if c.get("source") == "text" and c.get("page") is not None]
+    later: Dict[str, int] = {}
+    for c in text_items:
+        key = norm(clean_title(c["title"]))
+        later[key] = max(later.get(key, 0), c["page"])
+    by_page: Dict[int, List[dict]] = {}
+    for c in text_items:
+        by_page.setdefault(c["page"], []).append(c)
+    listed = set()
+    for page, items in by_page.items():
+        again = [c for c in items if later.get(norm(clean_title(c["title"])), 0) > page]
+        if len(again) >= 3 and len(again) >= 0.6 * len(items):
+            listed.update(id(c) for c in again)
+    return [c for c in raw if id(c) not in listed]
+
+
+def title_in_page_text(
+    title: str, pages: Dict[int, str], page: Optional[int], last: Iterable[int] = ()
+) -> Optional[int]:
+    """Page where ``title`` occurs verbatim (normalised), searching ``page`` first.
+
+    Pages in ``last`` (printed lists of contents) are searched only after all others.
+    """
     key = norm(title)
     if len(key) < 4:
         return None
-    order = ([page] if page in pages else []) + [p for p in sorted(pages) if p != page]
+    last = set(last)
+    order = ([page] if page in pages and page not in last else []) + [
+        p for p in sorted(pages, key=lambda n: (n in last, n)) if p != page or page in last
+    ]
     for p in order:
         if key in norm(pages[p]):
             return p
@@ -343,6 +378,17 @@ class _LLMHierarchy(BaseModel):
     main_topics: List[_LLMMain] = Field(default_factory=list)
 
 
+def _contents_pages(candidates: List[dict], pages: Dict[int, str]) -> set:
+    """Pages whose text names at least three candidate headings found on later pages."""
+    found = set()
+    for p, text in pages.items():
+        body = norm(text)
+        later = [c for c in candidates if (c.get("page") or 0) > p and len(norm(c["title"])) >= 6]
+        if sum(1 for c in later if norm(c["title"]) in body) >= 3:
+            found.add(p)
+    return found
+
+
 def _llm_organise(candidates: List[dict], pages: Dict[int, str], filename: str) -> Optional[List[dict]]:
     if not candidates and not pages:
         return None
@@ -394,15 +440,26 @@ def _llm_organise(candidates: List[dict], pages: Dict[int, str], filename: str) 
         logger.warning("Topic hierarchy LLM call failed for %s: %s", filename, exc)
         return None
 
+    # A title the model gives without (or with the wrong) index still names a
+    # candidate; and a title searched in the text must not stop at a printed
+    # "Chapter Outline" page, which lists every section (QA 19-12-2026: "2.3
+    # Position vs. Time Graphs" got pages 1-10 instead of 15-20).
+    by_title: Dict[str, dict] = {}
+    for c in candidates:
+        by_title.setdefault(norm(c["title"]), c)
+    contents_pages = _contents_pages(candidates, pages)
+
     def _resolve(entry) -> Optional[Tuple[str, Optional[int], str]]:
         idx = entry.candidate_index
-        if idx is not None and 0 <= idx < len(candidates):
+        c = by_title.get(norm(clean_title(entry.title or "")))
+        if c is None and idx is not None and 0 <= idx < len(candidates):
             c = candidates[idx]
+        if c is not None:
             return c["title"], c.get("page"), ("topic_list" if c.get("source") == "topic_list" else "heading")
         title = clean_title(entry.title)
         if is_noise(title):
             return None
-        page = title_in_page_text(title, pages, entry.page)
+        page = title_in_page_text(title, pages, entry.page, contents_pages)
         if page is None:
             logger.info("Dropped hierarchy title not found in PDF text: %r", title)
             return None
@@ -484,13 +541,14 @@ def _finalise(mains: List[dict], max_page: int) -> Tuple[List[dict], List[str]]:
         earlier = [max(1, m["page_end"] - m["page_start"]) for m in cleaned[:-1]]
         cap = max(max(earlier) * 3, 4)
         last = cleaned[-1]
-        if last["page_end"] - last["page_start"] > cap:
-            last["page_end"] = last["page_start"] + cap
+        # Never cut before the last printed subtopic heading: that gave "2.4 Velocity
+        # vs. Time Graphs" p.21-13 (QA 19-12-2026).
+        floor = max([s["page_start"] for s in last.get("subtopics") or [] if s.get("kind") == "heading"]
+                    or [last["page_start"]])
+        if last["page_end"] - last["page_start"] > cap and last["page_end"] > floor:
+            last["page_end"] = max(last["page_start"] + cap, floor)
             for s in last.get("subtopics") or []:
-                if s.get("is_whole_section") or s.get("kind") == "topic_list":
-                    s["page_end"] = min(s.get("page_end") or last["page_end"], last["page_end"])
-                else:
-                    s["page_end"] = min(s.get("page_end") or last["page_end"], last["page_end"])
+                s["page_end"] = max(s["page_start"], min(s.get("page_end") or last["page_end"], last["page_end"]))
             warnings.append(
                 f"'{last['title']}' page range was capped at p.{last['page_start']}-{last['page_end']} "
                 "so later unheaded pages from other units are not pulled into practice."
