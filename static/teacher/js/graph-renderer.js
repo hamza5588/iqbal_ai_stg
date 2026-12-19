@@ -46,6 +46,7 @@
     try { g = JSON.parse(json); } catch (e) { return null; }
     if (!g || g.v !== 1 || !Array.isArray(g.curves) || !g.curves.length) return null;
     if (!Array.isArray(g.window) || g.window.length !== 4 || !g.window.every(number)) return null;
+    if (g.domain !== undefined && !(Array.isArray(g.domain) && g.domain.length === 2 && g.domain.every(number) && g.domain[0] < g.domain[1])) return null;
     var ok = g.curves.length <= 4 && g.curves.every(function (c) {
       return c && (c.kind === 'vertical'
         ? number(c.x)
@@ -55,23 +56,34 @@
     return ok ? g : null;
   }
 
+  /** Axis names such as t and h for a physics graph; x and y otherwise. */
+  function axisName(g, i) {
+    var n = Array.isArray(g.axes) ? String(g.axes[i] || '') : '';
+    return /^[A-Za-z][A-Za-z0-9_]{0,7}$/.test(n) ? n : (i ? 'y' : 'x');
+  }
+
   function draw(JXG, host, g) {
     var area = host.querySelector('.iq-graph-board');
     area.id = 'iqGraph' + (++nextId);
     var board = JXG.JSXGraph.initBoard(area.id, {
       boundingbox: g.window,
       keepaspectratio: !!g.equal,
-      axis: true,
+      axis: false, // drawn below, where they stay in sight
       showCopyright: false,
       showNavigation: false, // zoom with Shift + wheel or two fingers; the arrow bar only cluttered the picture
       resize: { enabled: false }, // see keepSize(): the built-in one misses a resize while hidden
       pan: { enabled: true, needShift: false, needTwoFingers: true },
       zoom: { wheel: true, needShift: true, pinch: true },
-      defaultAxes: {
-        x: { name: 'x', withLabel: true, strokeColor: '#475569', label: { position: 'rt', offset: [-8, 14], cssClass: 'iq-axis-name' }, ticks: AXIS_TICKS },
-        y: { name: 'y', withLabel: true, strokeColor: '#475569', label: { position: 'rt', offset: [10, -4], cssClass: 'iq-axis-name' }, ticks: AXIS_TICKS }
-      }
     });
+    // An axis through 0 when 0 is in the picture, otherwise along the edge: a resonance curve
+    // from 20 Hz to 60 Hz still needs its current scale.
+    var w = g.window;
+    var ax = w[0] < 0 && w[2] > 0 ? 0 : w[0] + (w[2] - w[0]) * 0.04;
+    var ay = w[3] < 0 && w[1] > 0 ? 0 : w[3] + (w[1] - w[3]) * 0.04;
+    board.create('axis', [[0, ay], [1, ay]], { name: axisName(g, 0), withLabel: true, strokeColor: '#475569', highlight: false,
+      label: { position: 'rt', offset: [-8, 14], cssClass: 'iq-axis-name' }, ticks: AXIS_TICKS });
+    board.create('axis', [[ax, 0], [ax, 1]], { name: axisName(g, 1), withLabel: true, strokeColor: '#475569', highlight: false,
+      label: { position: 'rt', offset: [10, -4], cssClass: 'iq-axis-name' }, ticks: AXIS_TICKS });
     g.curves.forEach(function (c, i) {
       var style = { strokeColor: COLORS[i], strokeWidth: 2.5, highlight: false, fixed: true };
       if (c.kind === 'vertical') {
@@ -79,7 +91,20 @@
       } else if (c.kind === 'implicit') {
         board.create('implicitcurve', [board.jc.snippet(c.expr, true, 'x, y', true)], style);
       } else {
-        board.create('functiongraph', [board.jc.snippet(c.expr, true, 'x', true)], style);
+        var fn = board.jc.snippet(c.expr, true, 'x', true);
+        if (g.domain) {
+          // Evenly spaced points: JSXGraph's adaptive plotting draws a fast AC wave
+          // (sin(377t) over 0.03 s) as a zig-zag of straight lines.
+          var xs = [], ys = [], n = 800;
+          for (var k = 0; k <= n; k++) {
+            var x = g.domain[0] + (g.domain[1] - g.domain[0]) * k / n, y = fn(x);
+            xs.push(x);
+            ys.push(number(y) ? y : NaN);
+          }
+          board.create('curve', [xs, ys], style);
+        } else {
+          board.create('functiongraph', [fn], style);
+        }
       }
     });
     (Array.isArray(g.points) ? g.points : []).slice(0, 14).forEach(function (p) {
@@ -92,7 +117,7 @@
         color: p.kind === 'crossing' ? '#7c3aed' : '#111827',
         strokeColor: '#fff',
         strokeWidth: 1.5,
-        label: { fontSize: 12, offset: p.kind === 'turning' ? [8, -12] : [8, 12], highlight: false,
+        label: { fontSize: 12, offset: p.kind === 'turning' ? [8, -12] : [8, 12], highlight: false, autoPosition: true,
           cssClass: 'iq-point-label', highlightCssClass: 'iq-point-label' }
       });
     });

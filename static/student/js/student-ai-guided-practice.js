@@ -383,9 +383,18 @@
   sess.tutorLoading = {};
   sess.drafts = {};
 
-  function botHtml(text) {
+  function botText(text) {
     if (typeof window.lmsFormatRichText === 'function') return window.lmsFormatRichText(text || '', {});
     return esc(text).replace(/\n/g, '<br>');
+  }
+  // A ```graph block from the tutor (checked by app/utils/graph_blocks.py) is drawn as in the chat.
+  function botHtml(text) {
+    var parts = String(text || '').split(/```[ \t]*graph[ \t]*\r?\n?([\s\S]*?)```/);
+    if (parts.length === 1) return botText(text);
+    return parts.map(function (part, i) {
+      if (i % 2) return window.IqGraph ? window.IqGraph.placeholder(part.trim()) : '';
+      return part.trim() ? botText(part) : '';
+    }).join('');
   }
 
   function tutorPanelHtml(item) {
@@ -423,7 +432,13 @@
 
   function bindTutor(item) {
     var box = document.getElementById('sdAigpTutorMessages');
-    if (box) { box.scrollTop = box.scrollHeight; typeset(box); }
+    if (box) {
+      box.scrollTop = box.scrollHeight;
+      typeset(box);
+      if (window.IqGraph) {
+        window.IqGraph.render(box).then(function () { box.scrollTop = box.scrollHeight; });
+      }
+    }
     var input = document.getElementById('sdAigpTutorInput');
     if (input) {
       input.addEventListener('input', function () { sess.drafts[item.position] = input.value; });

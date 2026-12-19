@@ -35,9 +35,11 @@ The chat can draw graphs. When a graph helps the answer, put a fenced block wher
 ```graph
 {"functions": ["x^2 - 2x - 15"]}
 ```
-- "functions" holds 1 to 4 equations in x: "x^2 - 4", "y = 2x + 1", "sin(x)", "sqrt(x)", "abs(x)", "x = 3". Circles and similar curves are allowed as "x^2 + y^2 = 25".
-- Plain text only inside the block: no LaTeX, no $ signs, no parameters such as a, b, c. Use the equations of the question or document exactly.
+- "functions" holds 1 to 4 equations: "x^2 - 4", "y = 2x + 1", "sin(x)", "sqrt(x)", "abs(x)", "x = 3". Circles and similar curves are allowed as "x^2 + y^2 = 25". Physics and other quantities keep their own letters: "h(t) = -16t^2 + 80t + 40", "v(t) = 2t", "i(t) = 3(1 - e^(-2t))".
+- Add "domain": [from, to] when only part of the curve makes sense, for example time from 0, or two cycles of an alternating voltage: {"functions": ["v(t) = 170 sin(377t)"], "domain": [0, 0.0333]}.
+- The block is strict JSON with no comments; a range holds plain numbers ([0, 6.28], not [0, 2*pi]). Plain text only inside the strings: no LaTeX, no $ signs, no parameters such as a, b, c, L or tau: put their numbers in. Use the equations of the question or document exactly.
 - Put curves that must be compared (simultaneous equations) in one block; use separate blocks for separate questions.
+- Check every sign and phase before writing a curve. With v = V sin(wt), a current that LAGS by 90 degrees is i = -I cos(wt) (= I sin(wt - pi/2)); one that LEADS by 90 degrees is i = I cos(wt). A lagging curve is shifted to the RIGHT (its peaks come later). The text must say the same as the curves.
 - The app works out and labels intercepts, turning points and crossings. Never draw a graph with text characters, never say you cannot draw, and do not mention the block.
 - Do not put graph blocks inside a lesson you are writing or saving."""
 
@@ -392,9 +394,50 @@ def _scan_roots(node: tuple, lo: float, hi: float, steps: int = 1200) -> List[fl
 
 # ---------------------------------------------------------------- one curve
 
+_KNOWN_WORDS = {*_FUNCTIONS, *_ALIASES, "pi", "e"}
+_NAMED_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_]{0,3})\s*(?:\(\s*([A-Za-z])\s*\))?\s*=\s*(.+)$", re.S)
+
+
+def _free_letters(body: str) -> set:
+    return {run for run in re.findall(r"[A-Za-z]+", body) if run.lower() not in _KNOWN_WORDS}
+
+
+def _standardise(text: str) -> Tuple[str, str, str]:
+    """The equation in x and y, and the names of its axes.
+
+    ``h(t) = -16t^2 + 80t`` -> ``("y = -16x^2 + 80x", "t", "h")``; ``x = 2 + 3t`` -> ``("y = 2 + 3x", "t", "x")``;
+    an equation already in x and y comes back as it was.
+    """
+    source = _plain(text)
+    m = _NAMED_RE.match(source)
+    if m:
+        name, var, body = m.group(1), m.group(2), m.group(3)
+        letters = _free_letters(body)
+        if name.lower() in _KNOWN_WORDS or len(letters) > 1 or (var and letters - {var}):
+            return source, "x", "y"
+        var = var or next(iter(letters), None)
+        if not var or (var in ("x", "y") and name in ("x", "y")) or var == "y":
+            return source, "x", "y"
+        # f(x) is drawn against y as usual; h(t), v(t) keep their names on the axes.
+        y_name = "y" if var == "x" and name.lower() in ("f", "g", "h", "p", "y") else name
+        return "y = " + re.sub(r"[A-Za-z]+", lambda w: "x" if w.group(0) == var else w.group(0), body), var, y_name
+    letters = _free_letters(source)
+    if "=" not in source and len(letters) == 1 and not letters & {"x", "y", "X", "Y"}:
+        var = next(iter(letters))
+        if len(var) == 1:
+            return re.sub(r"[A-Za-z]+", lambda w: "x" if w.group(0) == var else w.group(0), source), var, "y"
+    return source, "x", "y"
+
+
 def _curve(text: str) -> Dict[str, Any]:
     """Read one equation. ``kind``: function (y = f(x)), vertical (x = c) or implicit (F(x, y) = 0)."""
-    source = _plain(text)
+    source, x_name, y_name = _standardise(text)
+    curve = _read_curve(source)
+    curve["axes"] = (x_name, y_name)
+    return curve
+
+
+def _read_curve(source: str) -> Dict[str, Any]:
     source = re.sub(r"^\s*(?:[fghp]\s*\(\s*x\s*\)\s*=\s*)+", "y = ", source, flags=re.I)
     source = re.sub(r"^\s*y\s*=\s*[fghp]\s*\(\s*x\s*\)\s*=", "y =", source, flags=re.I)
     sides = [part.strip() for part in source.split("=")]
@@ -482,14 +525,49 @@ def _label(text: str, curve: Dict[str, Any]) -> str:
 
 # ---------------------------------------------------------------- key points and window
 
-def _turning_point(curve: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+def _turning_points(curve: Dict[str, Any]) -> List[Tuple[float, float]]:
+    """Highest and lowest points of a polynomial: the vertex of a parabola, the hills and valleys of a cubic."""
     if curve["kind"] != "function" or curve.get("poly") is None:
-        return None
+        return []
     c = _x_coefficients(curve["poly"])
-    if len(c) != 3:
-        return None
-    x = _tidy(-c[1] / (2 * c[0]))
-    return x, _tidy(_evaluate(curve["node"], x))
+    if len(c) < 3:
+        return []
+    if len(c) == 3:
+        x = _tidy(-c[1] / (2 * c[0]))
+        return [(x, _tidy(_evaluate(curve["node"], x)))]
+    n = len(c) - 1
+    slope = [k * (n - i) for i, k in enumerate(c[:-1])]
+
+    def slope_at(x: float) -> float:
+        return sum(k * x ** (len(slope) - 1 - i) for i, k in enumerate(slope))
+
+    out = []
+    for x in _real_roots(slope):
+        h = 1e-3 * max(1.0, abs(x))
+        if slope_at(x - h) * slope_at(x + h) < 0:  # x^3 levels off at 0 without turning
+            out.append((x, _tidy(_evaluate(curve["node"], x), 1e-6)))
+    return out
+
+
+def _period(node: tuple) -> Optional[float]:
+    """Shortest period of the sines and cosines in the expression, when their angle grows evenly with x."""
+    found: List[float] = []
+
+    def walk(n: tuple) -> None:
+        if n[0] == "fn" and n[1] in ("sin", "cos", "tan"):
+            try:
+                a0, a1, a2 = (_evaluate(n[2], x) for x in (0.0, 1.0, 2.0))
+            except (ValueError, ZeroDivisionError, OverflowError):
+                a0 = a1 = a2 = 0.0
+            k = a1 - a0
+            if abs(k) > 1e-9 and abs((a2 - a1) - k) < 1e-9 * max(1.0, abs(k)):
+                found.append((math.pi if n[1] == "tan" else 2 * math.pi) / abs(k))
+        for part in n[1:]:
+            if isinstance(part, tuple):
+                walk(part)
+
+    walk(node)
+    return min(found) if found else None
 
 
 def _crossings(a: Dict[str, Any], b: Dict[str, Any], lo: float, hi: float) -> List[Tuple[float, float]]:
@@ -519,6 +597,8 @@ def _crossings(a: Dict[str, Any], b: Dict[str, Any], lo: float, hi: float) -> Li
 
 def _point_text(x: float, y: float) -> str:
     def one(v: float) -> str:
+        if v and abs(v) < 0.1:  # 0.0083 s in an AC graph must not read as 0.01
+            return f"{v:.2g}"
         v = round(v, 2)
         return _num_text(v + 0.0 if v else 0.0)
 
@@ -540,11 +620,62 @@ def _implicit_extent(curve: Dict[str, Any]) -> Optional[Tuple[float, float, floa
     return cx - rx, cx + rx, cy - ry, cy + ry
 
 
-def build_graph(spec: Any) -> Dict[str, Any]:
-    """Checked, complete data for one picture. Raises GraphError when nothing can be drawn."""
+def _peaks(node: tuple, lo: float, hi: float) -> List[Tuple[float, float]]:
+    """The peak of a resonance curve and the like: one or two hills or valleys inside the range, else none."""
+    n = 400
+    xs = [lo + (hi - lo) * i / n for i in range(n + 1)]
+    vs = [_value(node, x) for x in xs]
+    found = []
+    for i in range(1, n):
+        a, b, c = vs[i - 1], vs[i], vs[i + 1]
+        if a is None or b is None or c is None or not ((b > a and b >= c) or (b < a and b <= c)):
+            continue
+        left, right, top = xs[i - 1], xs[i + 1], b > a
+        for _ in range(60):  # golden-section search for the exact top
+            m1, m2 = left + (right - left) * 0.382, left + (right - left) * 0.618
+            f1, f2 = _value(node, m1), _value(node, m2)
+            if f1 is None or f2 is None:
+                break
+            if (f1 > f2) == top:
+                right = m2
+            else:
+                left = m1
+        x = (left + right) / 2
+        y = _value(node, x)
+        if y is not None:
+            found.append((_tidy(x, 1e-6), _tidy(y, 1e-6)))
+    return found if len(found) <= 2 else []  # a wave has many: its zeros say more
+
+
+def _domain(raw: Any) -> Optional[Tuple[float, float]]:
+    """A [from, to] range given with the block, when it is usable."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        return None
+    try:
+        lo, hi = float(raw[0]), float(raw[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(lo) and math.isfinite(hi)) or not hi - lo > 1e-9 or max(abs(lo), abs(hi)) > 1e7:
+        return None
+    return lo, hi
+
+
+def _is_zero_line(curve: Dict[str, Any]) -> bool:
+    return curve["kind"] == "function" and curve.get("poly") is not None and not any(
+        abs(c) > 1e-12 for c in curve["poly"].values()
+    )
+
+
+def build_graph(spec: Any, time_span: Optional[float] = None) -> Dict[str, Any]:
+    """Checked, complete data for one picture. Raises GraphError when nothing can be drawn.
+
+    ``time_span``: how long the question says the motion lasts ("for 10 s"), for a graph against t.
+    """
+    domain = None
     if isinstance(spec, dict):
         raw = spec.get("functions") or spec.get("equations") or spec.get("function") or spec.get("expr")
         title = spec.get("title")
+        domain = _domain(spec.get("domain") or spec.get("x_range") or spec.get("range"))
     else:
         raw, title = spec, None
     if isinstance(raw, (str, dict)):
@@ -559,12 +690,33 @@ def build_graph(spec: Any) -> Dict[str, Any]:
         curve["label"] = _label(str(item), curve)
         if curve["label"] not in [c["label"] for c in curves]:
             curves.append(curve)
+    if len(curves) > 1:  # "y = 0" only repeats the x-axis
+        curves = [c for c in curves if not _is_zero_line(c)] or curves[:1]
+    axes = curves[0].get("axes", ("x", "y"))
+
+    # Time does not run backwards: a graph against t starts at t = 0.
+    floor = 0.0 if domain is None and axes[0] == "t" else None
+    if floor is not None and time_span:
+        domain, floor = (0.0, time_span), None
+    if domain is None:
+        periods = [p for c in curves if c["kind"] == "function" and (p := _period(c["node"]))]
+        # A wave much faster or slower than sin(x) is shown as two whole cycles.
+        if periods and not 1.5 <= min(periods) <= 15:
+            p = min(periods)
+            domain = (0.0, 2 * p) if floor is not None else (-p, p)
+    lo, hi = domain if domain else ((floor, 20.0) if floor is not None else (-10.0, 10.0))
+
+    def inside(x: float) -> bool:
+        tol = 1e-9 * max(1.0, abs(hi - lo))
+        if domain:
+            return lo - tol <= x <= hi + tol
+        return floor is None or x >= floor - tol  # without a range, polynomial roots far out still count
 
     marks: Dict[Tuple[float, float], str] = {}
 
     def mark(x: float, y: float, kind: str) -> None:
-        key = (round(x, 4) + 0.0, round(y, 4) + 0.0)
-        if len(marks) < 14:
+        key = (round(x, 6) + 0.0, round(y, 6) + 0.0)
+        if len(marks) < 14 and inside(x):
             marks.setdefault(key, kind)
 
     xs: List[float] = []
@@ -572,7 +724,7 @@ def build_graph(spec: Any) -> Dict[str, Any]:
     crossings: List[Tuple[float, float]] = []
     for i, a in enumerate(curves):
         for b in curves[i + 1:]:
-            crossings += _crossings(a, b, -10.0, 10.0)
+            crossings += [c for c in _crossings(a, b, lo, hi) if inside(c[0])]
     for x, y in crossings:
         mark(x, y, "crossing")
         xs.append(x)
@@ -589,42 +741,53 @@ def build_graph(spec: Any) -> Dict[str, Any]:
             else:
                 ys += [-5.0, 5.0]
             continue
-        turning = _turning_point(curve)
+        turning = [t for t in _turning_points(curve) if inside(t[0])]
+        if curve["poly"] is None and (domain or floor is not None):
+            turning = _peaks(curve["node"], lo, hi if domain else 20.0)
         if curve["poly"] is not None:
             roots = _real_roots(_x_coefficients(curve["poly"]))
         else:
-            roots = _scan_roots(curve["node"], -10.0, 10.0)
-        roots = [r for r in roots if abs(r) <= 1e4][:8]
+            roots = _scan_roots(curve["node"], lo, hi)
+        roots = [r for r in roots if abs(r) <= 1e4 and inside(r)][:8]
         # Where curves cross, the crossings answer the question; intercept labels would only crowd them.
         label_intercepts = not crossings
         if label_intercepts:
             for r in roots:
                 mark(r, 0.0, "intercept")
-        if turning:
-            mark(*turning, "turning")
-            xs.append(turning[0])
-            ys.append(turning[1])
+        for t in turning:
+            mark(*t, "turning")
+            xs.append(t[0])
+            ys.append(t[1])
         if curve["poly"] is not None or len(roots) <= 3:
             xs += roots
-        at_zero = _value(curve["node"], 0.0)
-        if not turning and at_zero is not None:
+        at_zero = _value(curve["node"], 0.0) if inside(0.0) else None
+        # The starting value of a graph against time is always worth reading off.
+        # A parabola's vertex says enough; for other curves the y-intercept is kept unless an
+        # x-intercept sits right beside it, where the two labels would print over each other.
+        crowded = any(0 < abs(r) < 0.25 for r in roots)
+        if at_zero is not None and (floor is not None or not (turning and (len(turning) == 1 or crowded))):
             if label_intercepts:
                 mark(0.0, at_zero, "intercept")
             ys.append(at_zero)
 
-    centre = (min(xs) + max(xs)) / 2 if xs else 0.0
-    half = max((max(xs) - min(xs)) / 2 * 1.4 if xs else 0.0, 4.0 if xs else 7.0)
-    x_lo, x_hi = min(centre - half, -1.0), max(centre + half, 1.0)
+    if domain:
+        x_lo, x_hi = domain
+    else:
+        centre = (min(xs) + max(xs)) / 2 if xs else 0.0
+        half = max((max(xs) - min(xs)) / 2 * 1.4 if xs else 0.0, 4.0 if xs else 7.0)
+        x_lo, x_hi = min(centre - half, -1.0), max(centre + half, 1.0)
+        if floor is not None:
+            x_lo, x_hi = floor, max(max(xs, default=0.0) * 1.05, 5.0)
 
     for curve in curves:
         if curve["kind"] != "function":
             continue
         samples = sorted(
-            v for i in range(81) if (v := _value(curve["node"], x_lo + (x_hi - x_lo) * i / 80)) is not None
+            v for i in range(161) if (v := _value(curve["node"], x_lo + (x_hi - x_lo) * i / 160)) is not None
         )
         if not samples:
             continue
-        if curve["poly"] is not None and len(_x_coefficients(curve["poly"])) <= 3:
+        if domain or (curve["poly"] is not None and len(_x_coefficients(curve["poly"])) <= 3):
             ys += [samples[0], samples[-1]]
         else:  # steep ends and asymptotes must not flatten the interesting part
             def at(share: float) -> float:
@@ -633,7 +796,9 @@ def build_graph(spec: Any) -> Dict[str, Any]:
             ys += [at(0.1) if abs(at(0.1)) <= 5 * abs(at(0.3)) + 5 else at(0.3),
                    at(0.9) if abs(at(0.9)) <= 5 * abs(at(0.7)) + 5 else at(0.7)]
     y_lo, y_hi = min(ys), max(ys)
-    if y_hi - y_lo < 2:
+    if y_hi - y_lo < 1e-9:
+        y_lo, y_hi = y_lo - 1, y_hi + 1
+    elif y_hi - y_lo < 2 and not domain:
         y_lo, y_hi = y_lo - 1, y_hi + 1
     pad_x, pad_y = (x_hi - x_lo) * 0.06, (y_hi - y_lo) * 0.12
 
@@ -645,16 +810,21 @@ def build_graph(spec: Any) -> Dict[str, Any]:
         else:
             entry["expr"] = _script(curve["node"])
         out_curves.append(entry)
+    window = [x_lo - pad_x, y_hi + pad_y, x_hi + pad_x, y_lo - pad_y]
     result: Dict[str, Any] = {
         "v": 1,
         "curves": out_curves,
         "points": [
             {"x": x, "y": y, "label": _point_text(x, y), "kind": kind} for (x, y), kind in marks.items()
         ],
-        "window": [round(v, 4) for v in (x_lo - pad_x, y_hi + pad_y, x_hi + pad_x, y_lo - pad_y)],
+        "window": [float(f"{v:.6g}") for v in window],
         # Same scale on both axes, or a circle looks like an ellipse.
         "equal": any(c["kind"] == "implicit" for c in curves),
     }
+    if domain or floor is not None:
+        result["domain"] = [float(f"{v:.6g}") for v in (x_lo, x_hi + (0 if domain else pad_x))]
+    if tuple(axes) != ("x", "y"):
+        result["axes"] = [re.sub(r"[^A-Za-z0-9_]", "", n)[:8] or d for n, d in zip(axes, ("x", "y"))]
     if isinstance(title, str) and title.strip():
         result["title"] = re.sub(r"[<>`$\\]", "", title).strip()[:80]
     return result
@@ -696,12 +866,34 @@ def _system_in(text: str) -> List[str]:
     return found
 
 
+_NAMED_HEAD_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z])\s*\(\s*([a-z])\s*\)\s*=\s*")
+
+
+def _named_equations(text: str) -> List[str]:
+    """``h(t) = -16t^2 + 80t + 40`` and the like, in the variable its name gives."""
+    out = []
+    for m in _NAMED_HEAD_RE.finditer(text):
+        var = m.group(2)
+        body = re.match(
+            r"(?:(?:sin|cos|tan|sqrt|abs|log|ln|exp|pi|e)\b|[0-9.+\-*/^() ]|" + var + r"(?![A-Za-z]))+",
+            text[m.end():],
+        )
+        if body:
+            out.append(m.group(0) + body.group(0))
+    return out
+
+
 def _equations_in(text: str) -> List[str]:
     found: List[str] = []
-    for m in _EQUATION_RE.finditer(_plain(text or "")):
-        candidate = m.group(0).strip()
+    plain = _plain(text or "")
+    for candidate in [m.group(0) for m in _EQUATION_RE.finditer(plain)] + _named_equations(plain):
+        candidate = candidate.strip()
         # Prose can follow the equation: "y = x^2 + 1 (see page 3)".
-        while candidate and (candidate[-1] in "+-*/^.( " or candidate.count("(") > candidate.count(")")):
+        while candidate and (
+            candidate[-1] in "+-*/^.( "
+            or candidate.count("(") > candidate.count(")")
+            or (candidate[-1] == ")" and candidate.count(")") > candidate.count("("))  # "(h(t) = 40t)"
+        ):
             candidate = candidate[:-1].rstrip()
         try:
             curve = _curve(candidate)
@@ -724,10 +916,93 @@ def _load(body: str) -> Any:
     try:
         return json.loads(body)
     except ValueError:
+        pass
+    # "domain": [0, 2*pi] or [0, 4*pi/377] is maths, not JSON: work the numbers out.
+    def number(m: "re.Match[str]") -> str:
+        values = []
+        for part in m.group(2).split(","):
+            node = _parse(_plain(part))
+            if _uses(node, "x") or _uses(node, "y"):
+                raise GraphError("range is not a number")
+            values.append(repr(_evaluate(node, 0.0)))
+        return f'{m.group(1)}[{", ".join(values)}]'
+
+    # Comments after a value ("i(t) = -cos(t)",   // current) and a comma before ] or }.
+    body = re.sub(r'(?m)(?<=[\[\]{},"\d])[ \t]*(?://|#)[^\n]*$', "", body)
+    body = re.sub(r",\s*(?=[\]}])", "", body)
+    try:
+        return json.loads(re.sub(r'("(?:domain|x_range|range)"\s*:\s*)\[([^\[\]]*)\]', number, body))
+    except (ValueError, GraphError, IndexError, ZeroDivisionError, OverflowError):
         lines = [line.strip() for line in body.splitlines() if line.strip()]
         if not lines or any(c in body for c in "{}[]\""):
             raise GraphError("unreadable block") from None
         return {"functions": lines}
+
+
+_TIME_SPAN_RE = re.compile(
+    r"\b(?:for|during|over|in|till|until|up to)\s+(?:the\s+first\s+)?(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)\b", re.I
+)
+
+
+def _split_by_size(spec: Any, graph: Dict[str, Any], time_span: Optional[float]) -> List[Dict[str, Any]]:
+    """One picture per curve when their sizes differ too much to share an axis.
+
+    170 V and 0.45 A on one scale leave the current as a flat line on the axis.
+    """
+    curves = graph["curves"]
+    if len(curves) < 2 or any(c["kind"] != "function" for c in curves):
+        return [graph]
+    nodes = [_parse(c["expr"]) for c in curves]
+    polys = [_poly(n) for n in nodes]
+    if any(p is not None and not _uses(n, "x") for p, n in zip(polys, nodes)):
+        return [graph]  # "y = 192" is a reference line for the other curve
+    if all(p is not None for p in polys) and any(p["kind"] == "crossing" for p in graph["points"]):
+        return [graph]  # polynomials that meet: the crossing is the answer
+    lo, hi = graph.get("domain") or (graph["window"][0], graph["window"][2])
+    sizes = []
+    for node in nodes:
+        values = [abs(v) for i in range(201) if (v := _value(node, lo + (hi - lo) * i / 200)) is not None]
+        sizes.append(max(values, default=0.0))
+    if min(sizes) <= 0 or max(sizes) / min(sizes) <= 15:
+        return [graph]
+    raw = spec.get("functions") if isinstance(spec, dict) else spec
+    if not isinstance(raw, list) or len(raw) != len(curves):
+        return [graph]
+    extra = {k: v for k, v in spec.items() if k == "domain"} if isinstance(spec, dict) else {}
+    if "domain" in graph:
+        extra["domain"] = graph["domain"]  # same time range in every picture
+    return [build_graph({"functions": [item], **extra}, time_span) for item in raw]
+
+
+def _time_span(text: Optional[str]) -> Optional[float]:
+    """"accelerates for 10 s" -> 10.0, when the question gives one duration."""
+    found = {float(m.group(1)) for m in _TIME_SPAN_RE.finditer(text or "")}
+    return found.pop() if len(found) == 1 and 0 < next(iter(found)) <= 1e5 else None
+
+
+_GRAPH_HEADING_RE = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?[ \t]*(?:the[ \t]+)?(?:graph|graf|plot|sketch)\b[^\n]{0,40}?(?:\*\*)?[ \t]*:?[ \t]*$",
+    re.I | re.M,
+)
+
+
+def hide_graph_points(text: str) -> str:
+    """Graph blocks with the curves only, for a practice question that is not answered yet:
+    a labelled vertex or intercept could be the very answer the student is looking for."""
+    if not isinstance(text, str) or "```" not in text:
+        return text
+
+    def repl(m: "re.Match[str]") -> str:
+        try:
+            graph = json.loads(m.group(1))
+        except ValueError:
+            return ""
+        if not isinstance(graph, dict):
+            return ""
+        graph["points"] = []
+        return _fence(graph)
+
+    return _BLOCK_RE.sub(repl, text)
 
 
 def finalize_graphs(reply: str, request: Optional[str] = None, *, allow_added: bool = True) -> str:
@@ -739,19 +1014,20 @@ def finalize_graphs(reply: str, request: Optional[str] = None, *, allow_added: b
         return reply
     try:
         drawn: List[str] = []
+        time_span = _time_span(request)
 
         def repl(m: "re.Match[str]") -> str:
             if len(drawn) >= MAX_GRAPHS:
                 return ""
             try:
-                block = _fence(build_graph(_load(m.group(1))))
+                spec = _load(m.group(1))
+                blocks = [_fence(g) for g in _split_by_size(spec, build_graph(spec, time_span), time_span)]
             except (GraphError, IndexError, OverflowError, ValueError, ZeroDivisionError, RecursionError) as exc:
                 logger.info("Graph block dropped: %s: %.200s", exc, m.group(1))
                 return ""
-            if block in drawn:
-                return ""
-            drawn.append(block)
-            return f"\n\n{block}\n\n"
+            blocks = [b for b in blocks if b not in drawn][: MAX_GRAPHS - len(drawn)]
+            drawn.extend(blocks)
+            return "".join(f"\n\n{b}\n\n" for b in blocks)
 
         had_blocks = bool(_BLOCK_RE.search(reply) or _UNCLOSED_RE.search(reply))
         text = _UNCLOSED_RE.sub("", _BLOCK_RE.sub(repl, reply)) if had_blocks else reply
@@ -762,11 +1038,16 @@ def finalize_graphs(reply: str, request: Optional[str] = None, *, allow_added: b
             ]
             for equations in wanted:
                 try:
-                    block = _fence(build_graph(equations))
+                    block = _fence(build_graph(equations, time_span))
                 except (GraphError, IndexError, OverflowError, ValueError, ZeroDivisionError, RecursionError):
                     continue
                 drawn.append(block)
-                text = f"{text.rstrip()}\n\n{block}"
+                # Under the reply's own "**Graph**" heading when it wrote one and left it empty.
+                heading = _GRAPH_HEADING_RE.search(text)
+                if heading and len(drawn) == 1:
+                    text = f"{text[:heading.end()]}\n\n{block}\n\n{text[heading.end():].lstrip()}"
+                else:
+                    text = f"{text.rstrip()}\n\n{block}"
         if not had_blocks and not drawn:
             return reply
         text = re.sub(r"\n{3,}", "\n\n", text).strip()

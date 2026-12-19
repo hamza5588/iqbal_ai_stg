@@ -1044,6 +1044,11 @@ def _valid_pool(topic_id: int) -> List[AIGPQuestion]:
         .order_by(AIGPQuestion.id)
         .all()
     )
+    # Questions generated before the rule existed can point at "the graph shown in Figure 7",
+    # which the student never sees: they are not served.
+    from app.services.quiz.diagnostic_generator import refers_to_unseen_figure
+
+    rows = [q for q in rows if q.bank_question_id or not refers_to_unseen_figure(q.question_text)]
     bank_ids = [q.bank_question_id for q in rows if q.bank_question_id]
     if not bank_ids:
         return rows
@@ -1907,6 +1912,7 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
     from app.models.lms_models import AIGPTutorMessage
     from app.services.lms import tutor_service
     from app.services.lms import tutor_text
+    from app.utils import graph_blocks
     from app.services.lms.deficiency_chat_service import _reveals_current_mcq_answer
 
     message = (message or "").strip()
@@ -1924,7 +1930,11 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
     )
     if not item:
         raise LMSNotFoundError("Question not found in this session")
-    history = _tutor_messages(session.id, item.position).get(item.position, [])
+    # The model gets earlier replies without their graph data: it only costs tokens.
+    history = [
+        {**m, "content": graph_blocks.strip_graph_blocks(m["content"])}
+        for m in _tutor_messages(session.id, item.position).get(item.position, [])
+    ]
     # Language chosen on any earlier question of this session carries over (oldest -> newest).
     session_language = tutor_text.reply_language(None, [
         {"role": "user", "content": content}
@@ -1971,6 +1981,12 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
         history=history,
         default_language=session_language,
     )
+    wants_graph = graph_blocks.graph_requested(message)
+    if wants_graph:
+        context += "\n\n" + graph_blocks.GRAPH_PROMPT
+        if not answered:
+            context += ("\n- The question is not answered yet: draw the curve, but do not state the answer "
+                        "that can be read off it.")
     if answered_wrong:
         # Live QA: the solved-mode rules made the tutor praise a WRONG pick ("Yes - C is right").
         context = context.replace("Praise + one clear step", "One clear step")
@@ -2000,6 +2016,12 @@ def tutor_reply(student_id: int, session_id: int, position: int, message: str, a
     if cleaned.startswith(tutor_service.DEFICIENCY_OFF_TOPIC_TAG):
         cleaned = cleaned[len(tutor_service.DEFICIENCY_OFF_TOPIC_TAG):].strip() or tutor_service.DEFICIENCY_OFF_TOPIC_REFUSE
     reply = cleaned or tutor_text.answer_guard_reply(message, history, session_language)
+    # Graphs the student asked for are drawn as in the chat; before the question is answered the
+    # picture shows the curve only, since a labelled vertex or intercept can be the answer itself.
+    # "Graph ke saath dikhao" names no equation: the question's own equation is drawn then.
+    reply = graph_blocks.finalize_graphs(reply, f"{message}\n{q.question_text or ''}", allow_added=wants_graph)
+    if not answered:
+        reply = graph_blocks.hide_graph_points(reply)
     db.add(AIGPTutorMessage(session_id=session.id, position=item.position, role="user", content=message))
     db.add(AIGPTutorMessage(session_id=session.id, position=item.position, role="assistant", content=reply))
     db.commit()

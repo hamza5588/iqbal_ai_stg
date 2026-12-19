@@ -21,6 +21,22 @@ logger = logging.getLogger(__name__)
 
 _MAX_CONTEXT_CHARS = 6000
 
+# "the graph shown", "Figure 7", "in the diagram": the student would need a picture that is not on screen.
+_UNSEEN_FIGURE_RE = re.compile(
+    r"\b(?:figure|fig\.|table|diagram|graph|chart|picture|image)\s*#?\d"
+    r"|\b(?:shown|given|drawn|pictured|illustrated|depicted|plotted)\s+(?:in|on|by|below|above)\s+(?:the\s+|this\s+)?"
+    r"(?:figure|graph|diagram|table|chart|picture|image|sketch)"
+    r"|\b(?:in|from|on|using|of|to)\s+the\s+(?:figure|diagram|picture|image|chart|table|sketch)\b"
+    r"|\b(?:in|from|on)\s+the\s+graph\b(?!\s+of\b)"
+    r"|\bthe\s+(?:graph|figure|diagram|curve|sketch)\s+(?:shown|below|above)\b",
+    re.I,
+)
+
+
+def refers_to_unseen_figure(text: Optional[str]) -> bool:
+    """The question needs a picture from the PDF that the student cannot see."""
+    return bool(_UNSEEN_FIGURE_RE.search(text or ""))
+
 _CONTENT_MCQ_PROMPT = """{opening_rule}
 
 Topic / section: {topic}
@@ -43,6 +59,9 @@ Rules:
 - Set conversion_confidence between 0 and 1 for each question (numeric only, e.g. 0.9 — never words like "nine").
 - Set learning_concept to a short student-friendly skill name (3-8 words) for what the question tests — not the PDF heading or document title.
 - Do not invent facts not supported by the content.
+- The student sees only the question and its options, never the PDF pages. Never ask about a graph,
+  figure, table or diagram "shown" or by its number (Figure 7, Table 2): write the equation, values
+  or points it gives into the question instead.
 {grounding_rule}
 - Do NOT copy or lightly rephrase any question listed under "Already used (avoid repeating)".
 {retry_hint}
@@ -233,4 +252,11 @@ def generate_mcqs_from_content(
         )
 
     batch = retry_on_validation_error(_invoke, max_retries=2, on_retry=_on_retry)
-    return batch.questions
+    kept = [q for q in batch.questions if not refers_to_unseen_figure(q.question_text)]
+    if len(kept) < len(batch.questions):
+        logger.warning(
+            "Dropped %d of %d MCQ(s) that point at a figure the student cannot see: %s",
+            len(batch.questions) - len(kept), len(batch.questions),
+            [q.question_text[:80] for q in batch.questions if q not in kept],
+        )
+    return kept
