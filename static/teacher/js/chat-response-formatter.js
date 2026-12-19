@@ -409,6 +409,14 @@
       return '\n\nzzIQGRAPH' + (graphs.length - 1) + 'zz\n\n';
     });
 
+    // Figures cut from the PDF (app/utils/chat_figures.py): an <img> of our own endpoint only.
+    text = text.replace(/```[ \t]*figure[ \t]*\r?\n([\s\S]*?)```/gi, function (_full, body) {
+      var box = figureBox(body.trim());
+      if (!box) return '';
+      graphs.push(box);
+      return '\n\nzzIQGRAPH' + (graphs.length - 1) + 'zz\n\n';
+    });
+
     text = decodeHtmlEntities(text);
     text = stripLessonFinalizationFields(text);
     text = convertBareBracketMathToLatex(text);
@@ -466,6 +474,35 @@
       html = html.split('<p>' + mark + '</p>').join(box).split(mark).join(box);
     });
     return html;
+  }
+
+  function figureBox(body) {
+    var spec;
+    try { spec = JSON.parse(body); } catch (e) { return ''; }
+    var src = spec && typeof spec.src === 'string' ? spec.src : '';
+    if (!/^\/api\/rag\/figure\/[A-Za-z0-9_\-]+\/fig_[0-9a-f]{10}_p\d{1,4}_\d{1,2}\.png$/.test(src)) return '';
+    var page = parseInt(spec.page, 10);
+    var fig = document.createElement('figure');
+    fig.className = 'iq-doc-figure';
+    var link = document.createElement('a');
+    link.setAttribute('href', src);
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noopener');
+    var img = document.createElement('img');
+    img.setAttribute('src', src);
+    img.setAttribute('loading', 'lazy');
+    var label = typeof spec.label === 'string' ? spec.label.replace(/[^A-Za-z0-9.\-]/g, '').slice(0, 20) : '';
+    img.setAttribute('alt', (label ? 'Figure ' + label : 'Figure') + (page ? ' from page ' + page : ''));
+    if (spec.w > 0 && spec.h > 0) {
+      img.setAttribute('width', String(Math.round(spec.w)));
+      img.setAttribute('height', String(Math.round(spec.h)));
+    }
+    link.appendChild(img);
+    fig.appendChild(link);
+    var cap = document.createElement('figcaption');
+    cap.textContent = (label ? 'Figure ' + label + ' \u00b7 ' : '') + 'From the PDF' + (page ? ', page ' + page : '');
+    fig.appendChild(cap);
+    return fig.outerHTML;
   }
 
   function escapeAndBreaks(str) {

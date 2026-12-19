@@ -127,3 +127,21 @@ def test_last_topic_cap_keeps_subtopic_headings():
     for s in final[1]["subtopics"]:
         assert s["page_end"] >= s["page_start"]
     assert final[1]["subtopics"][-1]["page_start"] == 21
+
+
+def test_figure_questions_get_graph_rules():
+    from app.utils.graph_blocks import GRAPH_PROMPT, visual_question
+
+    assert visual_question("Identify the four voltage curves in the opening graph.")
+    assert visual_question("What does Figure 2.16 show?")
+    assert visual_question("Explain the position vs. time relation")
+    assert not visual_question("What is Newton's second law?")
+    assert "without being asked" in GRAPH_PROMPT
+
+
+def test_repeated_table_rules_are_dropped():
+    from app.utils.chat_response_cleaning import clean_user_reply, drop_extra_table_rules
+
+    text = "Intro\n\n| A | B |\n|---|---|\n| 1 | x |\n| --- | --- |\n| 2 | y |\n|---|---|\n| 3 | z |\n\n---\nEnd"
+    assert drop_extra_table_rules(text) == "Intro\n\n| A | B |\n|---|---|\n| 1 | x |\n| 2 | y |\n| 3 | z |\n\n---\nEnd"
+    assert clean_user_reply("| A |\n|---|\n| 1 |\n|---|\n| 2 |").count("---") == 1

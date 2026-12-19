@@ -20,7 +20,8 @@ from dotenv import load_dotenv
 from app.utils.db import get_db
 from app.utils.encryption import decrypt_api_key
 from app.utils.chat_progress import set_progress as _set_chat_progress
-from app.utils.graph_blocks import GRAPH_PROMPT, graph_requested, strip_graph_blocks
+from app.utils import chat_figures as _chat_figures
+from app.utils.graph_blocks import GRAPH_PROMPT, finalize_graphs, strip_graph_blocks, visual_question
 from app.utils.question_lookup import find_question_chunks, requested_question_numbers
 from app.utils.chat_messages import (
     get_error_code as _get_error_code,
@@ -5538,6 +5539,76 @@ ANSWER TEXT TO EVALUATE:
 Judge whether the answer (if substantive) is fully grounded in the evidence and actually uses it. Return structured output only."""
 
 
+_GRAPH_ONLY_TASK = """You add the missing graph to an answer about a document.
+
+QUESTION:
+{question}
+
+ANSWER ALREADY SHOWN:
+{answer}
+
+DOCUMENT EVIDENCE:
+{evidence}
+
+Write ONE graph block that redraws the curves the question is about (for a figure in the
+document: its curves, from the equations, values and phases in the evidence or the answer).
+Reply with only the block. If nothing in the question can be drawn as curves (a circuit
+schematic, a photo, a table, a definition), reply exactly NONE.
+
+{rules}"""
+
+
+def _auto_graph_enabled() -> bool:
+    return (os.getenv("RAG_AUTO_GRAPH", "true") or "").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _add_missing_graph(question: str, response_content: str, evidence: str) -> str:
+    """A graph for a question about a figure, graph or curves when the answer has none.
+
+    With the graph rules in a long system prompt the model drew no graph for such
+    questions (QA 19-12-2026: "Identify the four voltage curves in the opening graph"
+    got only a table); a short call that asks only for the block draws it. Returns
+    the block, or "" when nothing can be drawn or the call fails.
+    """
+    from app.utils.groq_rate_limit import invoke_with_groq_rate_limit
+    from app.utils.llm_factory import get_chat_model
+
+    prompt = _GRAPH_ONLY_TASK.format(
+        question=question[:1500],
+        answer=strip_graph_blocks(response_content)[:4000],
+        evidence=(evidence or "")[:10000],
+        rules=GRAPH_PROMPT,
+    )
+    try:
+        llm = get_chat_model(temperature=0.0, max_tokens=4096)
+        reply = invoke_with_groq_rate_limit(lambda: llm.invoke(prompt), description="chat auto graph")
+    except Exception as exc:  # noqa: BLE001 - the answer stands without a graph
+        logger.warning("Auto graph call failed: %s", exc)
+        return ""
+    text = getattr(reply, "content", reply)
+    if not isinstance(text, str) or "```" not in text:
+        return ""
+    block = text[text.find("```"):].strip()
+    # Keep it only if the app can draw it.
+    return block if "```graph" in finalize_graphs(block, None, allow_added=False) else ""
+
+
+def _evidence_pages(thread_id: str, evidence: str) -> List[int]:
+    """PDF pages ("[p. 12]", "Page 12") cited in this turn's evidence, best first, as physical pages."""
+    seen: List[int] = []
+    for match in re.finditer(r"\[\s*p(?:age|\.)?\s*(\d{1,4})\s*\]|\bPage\s+(\d{1,4})\b", evidence or ""):
+        number = int(match.group(1) or match.group(2))
+        if number not in seen:
+            seen.append(number)
+    mapping = _load_logical_page_map_from_disk(thread_id) if seen else {}
+    out: List[int] = []
+    for number in seen:
+        for page in (mapping.get(number), number):
+            if page and page not in out:
+                out.append(page)
+    return out[:12]
+
+
 def _collect_document_evidence_for_quality_gate(
     conversation_messages: List[BaseMessage],
     prefetch_evidence: str,
@@ -7834,11 +7905,34 @@ def _chat_build_system_message(
             + "\n" + _WORKSPACE_CARD_NOTE
         )
 
-    # Only on turns about graphs: the rules cost tokens on every other turn.
+    # Only on turns about graphs, figures or curves (asked for or not): the rules
+    # cost tokens on every other turn.
     if router_output.intent not in ("lesson_generation", "lesson_modification", "lesson_save") and (
-        graph_requested(original_request, query_request)
+        visual_question(original_request, query_request)
     ):
         system_message = SystemMessage(content=system_message.content + "\n\n" + GRAPH_PROMPT)
+
+    # A question about a figure printed in the PDF: the vision model reads the figure
+    # (the text alone has no triangle, angle marks or curves), and the reply shows it.
+    if (
+        has_document
+        and thread_id_str
+        and router_output.intent not in ("lesson_generation", "lesson_modification", "lesson_save")
+        and _chat_figures.is_figure_question(original_request)
+    ):
+        turn_evidence = _collect_document_evidence_for_quality_gate(conversation_messages, prefetch_evidence_for_eval)
+        hint_pages = _evidence_pages(thread_id_str, turn_evidence)
+        figure = None
+        if hint_pages or _chat_figures.figure_label(original_request) or tool_round_limit_reached:
+            # With no evidence yet the model searches first; its hits find the right page
+            # ("the opening graph" is Figure AC.16 on p. 17, not the best word match).
+            figure = _chat_figures.reading_for_turn(
+                thread_id_str, original_request, hint_pages, evidence=turn_evidence
+            )
+        if figure is not None:
+            block = _chat_figures.evidence_block(figure)
+            system_message = SystemMessage(content=system_message.content + "\n\n" + block)
+            prefetch_evidence_for_eval = (prefetch_evidence_for_eval + "\n\n" + block).strip()
 
     if router_output.intent == "meta_conversation":
         meta_conversation_active = True
@@ -8963,6 +9057,34 @@ def _chat_invoke_llm_with_retry(
                         turn_id=turn_id,
                         raw_messages=_full_messages,
                     )
+
+                if (
+                    run_quality
+                    and has_document
+                    and _auto_graph_enabled()
+                    and isinstance(response, AIMessage)
+                    and not getattr(response, "tool_calls", None)
+                    and router_intent not in ("lesson_generation", "lesson_modification", "lesson_save")
+                    and isinstance(response_content, str)
+                    and response_content.strip()
+                    and visual_question(effective_request)
+                    and not _chat_figures.has_figure(thread_id_str or "", last_user_msg_text or "")
+                    # No block, or none the app can draw (one with an unreadable equation is dropped).
+                    and "```graph" not in finalize_graphs(response_content, None, allow_added=False)
+                    and not _REFUSAL_REPLY_RE.search(response_content[:600])
+                ):
+                    block = _add_missing_graph(
+                        effective_request,
+                        response_content,
+                        _collect_document_evidence_for_quality_gate(conversation_messages, prefetch_evidence_for_eval),
+                    )
+                    if block:
+                        response_content = response_content.rstrip() + "\n\n**Graph** (redrawn from the document)\n\n" + block
+                        try:
+                            response.content = response_content
+                        except Exception:
+                            response = AIMessage(content=response_content)
+                        _mark_step("auto_graph_added")
 
                 try:
                     response = _chat_handle_lesson_state_and_persistence(

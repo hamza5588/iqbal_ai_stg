@@ -1,5 +1,7 @@
 """Clean-up applied once to every normal chat reply before it is shown or saved."""
 
+import re
+
 
 def strip_lesson_finalization(text):
     """
@@ -120,6 +122,27 @@ def strip_internal_reasoning(text):
     return cleaned
 
 
+_TABLE_RULE_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
+
+
+def drop_extra_table_rules(text: str) -> str:
+    """Keep only the rule under a table's header row.
+
+    The model sometimes writes "| --- | --- |" between every row; each one showed
+    as a row of dashes in the chat (QA 19-12-2026).
+    """
+    if not isinstance(text, str) or "|" not in text:
+        return text
+    out = []
+    for line in text.split("\n"):
+        if "|" in line and _TABLE_RULE_RE.match(line) and out and out[-1].lstrip().startswith("|"):
+            header_rule = len(out) < 2 or not out[-2].lstrip().startswith("|")
+            if not header_rule:
+                continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def clean_user_reply(text: str) -> str:
-    """Run all three cleaners in the order the chat route has always used."""
-    return strip_internal_reasoning(strip_tool_names(strip_lesson_finalization(text)))
+    """Run all the cleaners in the order the chat route has always used."""
+    return drop_extra_table_rules(strip_internal_reasoning(strip_tool_names(strip_lesson_finalization(text))))

@@ -31,6 +31,7 @@ from app.utils.rag_service import (
 )
 from app.utils.groq_rate_limit import GroqRateLimitError, GroqBusyError
 from app.utils.graph_blocks import finalize_graphs
+from app.utils import chat_figures
 from app.utils.chat_lock import acquire_chat_lock, is_chat_locked, release_chat_lock
 from app.utils.chat_response_cleaning import (
     clean_user_reply,
@@ -1015,6 +1016,18 @@ def chat_last_turn(thread_id):
     return jsonify(result)
 
 
+@bp.route('/figure/<thread_id>/<name>', methods=['GET'])
+@login_required
+def chat_figure(thread_id, name):
+    """A figure cut from the chat's PDF (see app/utils/chat_figures.py); the owner only."""
+    if not _validate_thread_id(thread_id, session.get('user_id')):
+        return jsonify({"error": "Not found"}), 404
+    path = chat_figures.figure_file(thread_id, name)
+    if path is None:
+        return jsonify({"error": "Not found"}), 404
+    return send_file(path, mimetype='image/png', max_age=86400)
+
+
 @bp.route('/chat', methods=['POST'])
 @login_required
 def chat():
@@ -1567,6 +1580,14 @@ def chat():
                         message_text(human_message),
                         allow_added=reply_kind in ("answer", "combined", None),
                     )
+                # The figure the vision model read for this turn goes above the answer.
+                response_content = chat_figures.strip_figure_blocks(response_content)
+                if reply_kind in ("answer", "combined", None):
+                    figure_blocks = chat_figures.take_figure_blocks(thread_id, message_text(human_message))
+                    if figure_blocks:
+                        response_content = figure_blocks + "\n\n" + response_content
+                else:
+                    chat_figures.forget(thread_id)
 
                 turn_status = _verified_turn_status(reply_kind, response_content)
                 if turn_status is None and response_content.strip() in (ERROR_TEXTS["empty_reply"], ROUTE_EMPTY_FALLBACK):

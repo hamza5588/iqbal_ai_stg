@@ -213,3 +213,19 @@ def test_comments_and_trailing_commas_in_a_block_are_tolerated():
             '    "i(t) = -cos(t)",          // current lagging by 90°\n  ],\n  "domain": [0, 2*pi]\n}')
     graphs = _blocks(finalize_graphs(f"```graph\n{body}\n```", "graph"))
     assert [c["label"] for c in graphs[0]["curves"]] == ["v(t) = sin(t)", "i(t) = −cos(t)"]
+
+
+def test_pi_symbol_is_read():
+    from app.utils.graph_blocks import finalize_graphs
+
+    out = finalize_graphs('```graph\n{"functions": ["v_L(t) = 12 sin(439.8t + π/2)", "v(t) = 10 sin(2π·70 t)"], "domain": [0, 0.03]}\n```', "q")
+    assert "```graph" in out and "dropped" not in out
+
+
+def test_identical_curves_get_no_crossing_marks():
+    import json, re
+    from app.utils.graph_blocks import finalize_graphs
+
+    out = finalize_graphs('```graph\n{"functions": ["v_s(t) = sin(t)", "v_R(t) = sin(t)"], "domain": [0, 6.28]}\n```', "q")
+    spec = json.loads(re.search(r"```graph\n(.*?)```", out, re.S).group(1))
+    assert not [p for p in spec["points"] if p["kind"] == "crossing"]

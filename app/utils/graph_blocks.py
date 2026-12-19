@@ -31,7 +31,7 @@ _MAX_EXPONENT = 20
 _MAX_NESTING = 30
 
 GRAPH_PROMPT = """## Graphs (this turn)
-The chat can draw graphs. When a graph helps the answer, put a fenced block where the graph belongs:
+The chat can draw graphs. Draw one without being asked: whenever the question is about a graph, figure, chart, curve, waveform or a quantity that changes with another (v-t, x-t, voltage or current against time, a function), the answer MUST include a graph block. For a graph or figure printed in the document, redraw its curves from the equations, values and phases the document gives (for example the source, resistor, inductor and capacitor voltages of an RLC circuit as separate sine curves in one block), and say in one line that it is redrawn from the document. Skip the block only when nothing in the question can be drawn as curves (a circuit schematic, a photo, a table). Put a fenced block where the graph belongs:
 ```graph
 {"functions": ["x^2 - 2x - 15"]}
 ```
@@ -44,8 +44,18 @@ The chat can draw graphs. When a graph helps the answer, put a fenced block wher
 - Do not put graph blocks inside a lesson you are writing or saving."""
 
 _BLOCK_RE = re.compile(r"```[ \t]*graph[ \t]*\r?\n?(.*?)```", re.S | re.I)
+_FIGURE_BLOCK_RE = re.compile(r"```[ \t]*figure[ \t]*\r?\n?.*?```", re.S | re.I)
 _UNCLOSED_RE = re.compile(r"```[ \t]*graph\b(?:(?!```).)*\Z", re.S | re.I)
 # "graph", "plot", "sketch the curve", Roman Urdu "graf", Urdu script.
+# Questions about a figure or curves: the graph rules are sent so the model draws
+# without being asked; no graph is forced in when it writes none (see finalize_graphs).
+_VISUAL_WORD_RE = re.compile(
+    r"\b(?:figures?|fig\.|diagrams?|charts?|curves?|waveforms?|waves?|phasors?|sinusoid\w*|"
+    r"axes|axis|slope|gradient|intercepts?|vs\.?|versus|against\s+time|function\s+of\s+time)\b",
+    re.I,
+)
+
+
 _GRAPH_WORD_RE = re.compile(
     r"\b(?:graph(?:s|ed|ing|ical|ically)?|graf|plot(?:s|ted|ting)?|parabolas?)\b"
     r"|\b(?:draw|sketch)\w*\b[^.\n]{0,40}\b(?:curves?|functions?|lines?|equations?|circles?|y\s*=)"
@@ -76,6 +86,7 @@ def _plain(text: str) -> str:
     s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+", lambda m: "^(" + m.group(0).translate(_SUPERSCRIPTS) + ")", str(text or ""))
     s = unicodedata.normalize("NFKC", s)
     s = s.replace("−", "-").replace("–", "-").replace("‑", "-").replace("×", "*").replace("·", "*").replace("÷", "/")
+    s = s.replace("π", " pi ")  # "sin(377t + π/2)": the model writes the symbol
     s = re.sub(r"\\\(|\\\)|\\\[|\\\]|\$", " ", s)
     s = re.sub(r"\\(?:left|right|displaystyle|,|;|!|:| )", " ", s)
     s = re.sub(r"\\(?:cdot|times)(?![A-Za-z])", "*", s)
@@ -570,6 +581,21 @@ def _period(node: tuple) -> Optional[float]:
     return min(found) if found else None
 
 
+def _same_curve(a: Dict[str, Any], b: Dict[str, Any], lo: float, hi: float) -> bool:
+    if a["kind"] != "function" or b["kind"] != "function":
+        return False
+    seen = 0
+    for k in range(41):
+        x = lo + (hi - lo) * k / 40
+        ya, yb = _value(a["node"], x), _value(b["node"], x)
+        if ya is None or yb is None:
+            continue
+        if abs(ya - yb) > 1e-9 * max(1.0, abs(ya)):
+            return False
+        seen += 1
+    return seen > 5
+
+
 def _crossings(a: Dict[str, Any], b: Dict[str, Any], lo: float, hi: float) -> List[Tuple[float, float]]:
     if a["kind"] != "function":
         a, b = b, a
@@ -724,6 +750,8 @@ def build_graph(spec: Any, time_span: Optional[float] = None) -> Dict[str, Any]:
     crossings: List[Tuple[float, float]] = []
     for i, a in enumerate(curves):
         for b in curves[i + 1:]:
+            if _same_curve(a, b, lo, hi):
+                continue  # one curve drawn twice (v_s = v_R) "crosses" everywhere
             crossings += [c for c in _crossings(a, b, lo, hi) if inside(c[0])]
     for x, y in crossings:
         mark(x, y, "crossing")
@@ -837,10 +865,16 @@ def graph_requested(*texts: Optional[str]) -> bool:
     return any(_GRAPH_WORD_RE.search(t) for t in texts if t)
 
 
+def visual_question(*texts: Optional[str]) -> bool:
+    """The question is about a graph, figure or curves, asked for or not."""
+    return graph_requested(*texts) or any(_VISUAL_WORD_RE.search(t) for t in texts if t)
+
+
 def strip_graph_blocks(text: str) -> str:
     """Text without graph blocks, for lessons, speech and exports."""
     if not isinstance(text, str) or "```" not in text:
         return text
+    text = _FIGURE_BLOCK_RE.sub("", text)  # pictures cut from the PDF (app/utils/chat_figures.py)
     return re.sub(r"\n{3,}", "\n\n", _UNCLOSED_RE.sub("", _BLOCK_RE.sub("", text))).strip()
 
 
