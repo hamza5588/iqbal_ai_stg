@@ -423,9 +423,13 @@ def create_quiz_from_pdf():
 
     file_bytes = file.read()
     try:
-        from app.services.quiz.assessment_doc_validation import assert_supported_assessment_file
+        from app.services.quiz.assessment_doc_validation import (
+            assert_looks_like_mcq_paper,
+            assert_supported_assessment_file,
+        )
 
         assert_supported_assessment_file(file.filename, file_bytes, label="Assessment PDF")
+        assert_looks_like_mcq_paper(file_bytes)
     except LMSValidationError as e:
         reason = getattr(e, "reason", None)
         return json_error(
@@ -495,9 +499,13 @@ def process_quiz_pdf(quiz_id: int):
         )
     file_bytes = file.read()
     try:
-        from app.services.quiz.assessment_doc_validation import assert_supported_assessment_file
+        from app.services.quiz.assessment_doc_validation import (
+            assert_looks_like_mcq_paper,
+            assert_supported_assessment_file,
+        )
 
         assert_supported_assessment_file(file.filename, file_bytes, label="Assessment PDF")
+        assert_looks_like_mcq_paper(file_bytes)
     except LMSValidationError as e:
         reason = getattr(e, "reason", None)
         return json_error(

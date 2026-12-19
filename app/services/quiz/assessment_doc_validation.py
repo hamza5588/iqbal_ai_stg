@@ -6,6 +6,7 @@ message instead of raw pipeline exceptions.
 from __future__ import annotations
 
 import os
+import re
 from typing import Iterable, Optional, Sequence
 
 from app.services.lms.exceptions import LMSValidationError
@@ -86,6 +87,46 @@ def assert_supported_assessment_file(
             public_message=message,
             reason=preflight.get("code"),
         )
+
+
+# One A-D option group: "a) ... b) ... c) ... d)" (or "A." / "(a)" / a letter alone on a line).
+_OPTION_GROUP_RE = re.compile(
+    r"(?is)(?:^|[\s(])\(?a(?:[\).:]\s|[ \t]*\n).{1,400}?(?:^|[\s(])\(?b(?:[\).:]\s|[ \t]*\n).{1,400}?"
+    r"(?:^|[\s(])\(?c(?:[\).:]\s|[ \t]*\n).{1,400}?(?:^|[\s(])\(?d(?:[\).:]\s|[ \t]*\n)"
+)
+NOT_MCQ_PAPER_MESSAGE = (
+    "This file looks like a textbook or notes, not an MCQ paper: no questions with A-D options were "
+    "found. Upload a question paper where each question has options A-D and there is an answer key."
+)
+
+
+def assert_looks_like_mcq_paper(file_bytes: Optional[bytes], *, label: str = "Assessment PDF") -> None:
+    """Reject a textbook in seconds instead of after the full extraction (about 18 min for 26 pages).
+
+    Only English text-layer PDFs are judged, and only when they have almost no A-D option groups:
+    scanned papers, Urdu papers and anything that cannot be read go on to the vision extraction.
+    """
+    try:
+        import pymupdf
+
+        doc = pymupdf.open(stream=file_bytes or b"", filetype="pdf")
+        pages = [doc[i].get_text() for i in range(min(doc.page_count, 200))]
+    except Exception:  # noqa: BLE001 - the extraction decides then
+        return
+    text = "\n".join(pages)
+    letters = re.findall(r"[^\W\d_]", text)
+    if not pages or len(text.strip()) < 1500 or len(text) / len(pages) < 100:
+        return  # scanned or nearly empty: only the page images can tell
+    if sum(c.isascii() for c in letters) < 0.9 * max(1, len(letters)):
+        return  # Urdu and other scripts label options differently
+    groups = len(_OPTION_GROUP_RE.findall(text))
+    if groups >= 0.25 * len(pages):
+        return
+    raise AssessmentDocValidationError(
+        detail=f"{label}: {groups} option group(s) in {len(pages)} page(s)",
+        public_message=NOT_MCQ_PAPER_MESSAGE,
+        reason="NOT_MCQ_PAPER",
+    )
 
 
 def assert_nonempty_extracted_text(text: Optional[str]) -> None:
